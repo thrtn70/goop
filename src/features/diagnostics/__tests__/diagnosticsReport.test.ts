@@ -24,7 +24,15 @@ const settings = {
   torbox_api_key: "tb_SECRET_KEY_123",
 } as unknown as Settings;
 
-const job = (state: Job["state"]) => ({ id: "x", kind: "convert", state }) as unknown as Job;
+const job = (state: Job["state"]) =>
+  ({ id: "x", kind: "extract", state, payload: { url: "https://private.example/watch?v=SENTINEL_URL" }, result: null }) as unknown as Job;
+const failed = {
+  id: "y",
+  kind: "convert",
+  state: { error: { message: "Couldn't convert SENTINEL_FILE.mov", detail: "/Users/someone/SENTINEL_DETAIL" } },
+  payload: {},
+  result: null,
+} as unknown as Job;
 
 const input: DiagnosticsInput = {
   versions: {
@@ -40,7 +48,7 @@ const input: DiagnosticsInput = {
   ocrLanguages: 3,
   settings,
   history: { all: 412, extract: 310, convert: 95, pdf: 7 },
-  jobs: [job("running"), job("running"), job("queued"), job("paused"), job("done")],
+  jobs: [job("running"), job("running"), job("queued"), job("paused"), job("done"), failed],
 };
 
 describe("buildDiagnosticsReport", () => {
@@ -48,7 +56,7 @@ describe("buildDiagnosticsReport", () => {
     expect(buildDiagnosticsReport(input)).toBe(
       [
         "Goop diagnostics",
-        "Goop 0.3.10 (Apple Silicon)",
+        "Goop 0.3.10",
         "macOS 15.6 (24G84)",
         "yt-dlp 2026.10.26 · gallery-dl 1.32.19 · ffmpeg 8.0 · Ghostscript 10.08.0 · mutool 1.28.6 · Tesseract 5.5.4",
         "OCR languages installed: 3",
@@ -61,7 +69,7 @@ describe("buildDiagnosticsReport", () => {
 
   it("never includes paths, keys, cookies, names or URLs", () => {
     const text = buildDiagnosticsReport(input);
-    for (const secret of ["/Users", "someone", "secret-project", "tb_SECRET", "firefox", "{title}", "0.3.9", "http", "list"]) {
+    for (const secret of ["/Users", "someone", "secret-project", "tb_SECRET", "firefox", "{title}", "0.3.9", "http", "list", "SENTINEL", "private.example"]) {
       expect(text).not.toContain(secret);
     }
   });
@@ -85,7 +93,7 @@ describe("buildDiagnosticsReport", () => {
     expect(text).toContain("ffmpeg unavailable");
     expect(text).toContain("mutool unavailable");
     expect(text).toContain("Tesseract unavailable");
-    expect(text).toContain("\nmacOS unavailable\n");
+    expect(text).toContain("\nPlatform unavailable\n");
     expect(text).toContain("OCR languages installed: unavailable");
     expect(text).toContain("Settings: unavailable");
     expect(text).toContain("History: unavailable");
@@ -101,5 +109,36 @@ describe("buildDiagnosticsReport", () => {
     expect(text).toContain("theme unavailable");
     expect(text).toContain("extract unavailable");
     expect(text).not.toContain("someone");
+  });
+
+  it("keeps only each tool's real version numbers", () => {
+    const text = buildDiagnosticsReport({
+      ...input,
+      versions: {
+        ...input.versions,
+        goop: "0.3.10",
+        ytDlp: "2026.10.26.private-build",
+        galleryDl: "secret_project",
+        ffmpeg: "ffmpeg version 8.0-acme-internal Copyright (c) 2000-2025",
+        ghostscript: "id_rsa",
+        mutool: "1.28.6",
+      },
+      tesseract: "tb_ABC123",
+    });
+    expect(text).toContain("yt-dlp 2026.10.26 ·");
+    expect(text).toContain("gallery-dl unavailable");
+    expect(text).toContain("ffmpeg 8.0 ·");
+    expect(text).toContain("Ghostscript unavailable");
+    expect(text).toContain("Tesseract unavailable");
+    for (const leak of ["private-build", "secret_project", "acme", "id_rsa", "tb_ABC"]) expect(text).not.toContain(leak);
+  });
+
+  it("names only a recognized platform and never claims a chip", () => {
+    const windows = buildDiagnosticsReport({ ...input, versions: { ...input.versions, os: "Windows 10.0" } });
+    expect(windows.split("\n")[2]).toBe("Windows 10.0");
+    expect(windows).not.toContain("Apple Silicon");
+    expect(windows).not.toContain("macOS");
+    const odd = buildDiagnosticsReport({ ...input, versions: { ...input.versions, os: "my-hostname.local" } });
+    expect(odd.split("\n")[2]).toBe("Platform unavailable");
   });
 });

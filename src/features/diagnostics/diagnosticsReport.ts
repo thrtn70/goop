@@ -11,19 +11,22 @@ export interface DiagnosticsInput {
 }
 
 const UNAVAILABLE = "unavailable";
-const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$/;
-const FFMPEG_FIRST_LINE = /^ffmpeg version (\S+)/;
+// Each tool's real version shape. Only the matched numbers are reported, so a
+// private build suffix or a stray word never reaches the report.
+const SEMVER = /^v?(\d{1,4}\.\d{1,4}\.\d{1,4})(?![\d.])/;
+const DATED = /^(\d{4}\.\d{2}\.\d{2})(?![\d])/;
+const FFMPEG = /^ffmpeg version n?(\d{1,3}(?:\.\d{1,3}){0,2})(?![\d.])/;
 const MACOS = /^macOS \d+(?:\.\d+){0,2}(?: \([0-9A-Za-z]{1,12}\))?$/;
+const WINDOWS = /^Windows \d+(?:\.\d+){0,3}$/;
 const THEMES = new Set(["dark", "light", "system"]);
 const MAX_CONCURRENCY = 16;
 
-function version(value: string | null | undefined): string {
-  return value && VERSION.test(value) ? value : UNAVAILABLE;
+function matched(pattern: RegExp, value: string | null | undefined): string {
+  return (value ? pattern.exec(value)?.[1] : undefined) ?? UNAVAILABLE;
 }
 
-function ffmpegVersion(firstLine: string | null): string {
-  const match = firstLine ? FFMPEG_FIRST_LINE.exec(firstLine) : null;
-  return version(match?.[1]);
+function platform(os: string): string {
+  return MACOS.test(os) || WINDOWS.test(os) ? os : `Platform ${UNAVAILABLE}`;
 }
 
 function count(value: number | null | undefined): string {
@@ -43,12 +46,12 @@ function onOff(value: boolean): string {
 function toolsLine(input: DiagnosticsInput): string {
   const { versions } = input;
   return [
-    `yt-dlp ${version(versions.ytDlp)}`,
-    `gallery-dl ${version(versions.galleryDl)}`,
-    `ffmpeg ${ffmpegVersion(versions.ffmpeg)}`,
-    `Ghostscript ${version(versions.ghostscript)}`,
-    `mutool ${version(versions.mutool)}`,
-    `Tesseract ${version(input.tesseract)}`,
+    `yt-dlp ${matched(DATED, versions.ytDlp)}`,
+    `gallery-dl ${matched(SEMVER, versions.galleryDl)}`,
+    `ffmpeg ${matched(FFMPEG, versions.ffmpeg)}`,
+    `Ghostscript ${matched(SEMVER, versions.ghostscript)}`,
+    `mutool ${matched(SEMVER, versions.mutool)}`,
+    `Tesseract ${matched(SEMVER, input.tesseract)}`,
   ].join(" · ");
 }
 
@@ -86,8 +89,8 @@ function queueLine(jobs: readonly Job[]): string {
 export function buildDiagnosticsReport(input: DiagnosticsInput): string {
   return [
     "Goop diagnostics",
-    `Goop ${version(input.versions.goop)} (Apple Silicon)`,
-    MACOS.test(input.versions.os) ? input.versions.os : `macOS ${UNAVAILABLE}`,
+    `Goop ${matched(SEMVER, input.versions.goop)}`,
+    platform(input.versions.os),
     toolsLine(input),
     `OCR languages installed: ${count(input.ocrLanguages)}`,
     settingsLine(input.settings),

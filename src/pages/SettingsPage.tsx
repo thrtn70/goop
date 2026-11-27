@@ -180,26 +180,40 @@ export default function SettingsPage() {
     }
   }
 
-  async function handleCopyDiagnostics() {
-    const [tesseract, languages] = await Promise.all([
+  // The clipboard write must start inside the click (WebKit requires it), so
+  // the report never waits on these: they load with the page and show as
+  // unavailable until they arrive.
+  const [ocrDetails, setOcrDetails] = useState<{ tesseract: string | null; languages: number | null }>({
+    tesseract: null,
+    languages: null,
+  });
+  useEffect(() => {
+    let live = true;
+    void Promise.all([
       api.sidecar.tesseractVersion().catch(() => null),
       api.sidecar.tessdataInstalled().then(packs => packs.length).catch(() => null),
-    ]);
+    ]).then(([tesseract, languages]) => {
+      if (live) setOcrDetails({ tesseract, languages });
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  function handleCopyDiagnostics() {
     const { settings: current, history, jobs } = useAppStore.getState();
     const report = buildDiagnosticsReport({
       versions: version,
-      tesseract,
-      ocrLanguages: languages,
+      tesseract: ocrDetails.tesseract,
+      ocrLanguages: ocrDetails.languages,
       settings: current,
       history: history.counts,
       jobs,
     });
-    try {
-      await navigator.clipboard.writeText(report);
-      enqueueToast({ variant: "info", title: "Diagnostics copied" });
-    } catch (e) {
-      enqueueToast({ variant: "error", title: "Couldn't copy diagnostics", detail: formatError(e) });
-    }
+    navigator.clipboard.writeText(report).then(
+      () => enqueueToast({ variant: "info", title: "Diagnostics copied" }),
+      (e: unknown) => enqueueToast({ variant: "error", title: "Couldn't copy diagnostics", detail: formatError(e) }),
+    );
   }
 
   async function handleOpenLogsFolder() {
@@ -548,7 +562,7 @@ export default function SettingsPage() {
           </button>
           <button
             type="button"
-            onClick={() => void handleCopyDiagnostics()}
+            onClick={handleCopyDiagnostics}
             className="btn-press rounded-md bg-surface-2 px-3 py-1.5 text-xs text-fg-secondary transition duration-fast ease-out hover:text-fg"
           >
             Copy diagnostics

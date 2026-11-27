@@ -103,6 +103,9 @@ beforeEach(() => {
   apiMocks.settings.openLogsFolder.mockReset();
   apiMocks.sidecar.updateYtDlp.mockReset();
   apiMocks.sidecar.updateGalleryDl.mockReset();
+  // Settings loads the OCR details for Copy diagnostics when it opens.
+  apiMocks.sidecar.tesseractVersion.mockReset().mockResolvedValue("5.5.4");
+  apiMocks.sidecar.tessdataInstalled.mockReset().mockResolvedValue([]);
   // The sidecar-update tests swap in a stubbed loadVersions; put every action
   // back so each test starts from the store's actual implementations.
   restoreStoreActions();
@@ -350,6 +353,19 @@ describe("SettingsPage log folder", () => {
 });
 
 describe("SettingsPage Copy diagnostics", () => {
+  it("writes to the clipboard within the click, even while OCR details are still loading", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    apiMocks.sidecar.tesseractVersion.mockReturnValue(new Promise(() => {}));
+    apiMocks.sidecar.tessdataInstalled.mockReturnValue(new Promise(() => {}));
+    renderPage();
+
+    screen.getByRole("button", { name: "Copy diagnostics" }).click();
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText.mock.calls[0][0]).toContain("Tesseract unavailable");
+  });
+
   it("copies a report with no personal values and confirms it", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -365,7 +381,7 @@ describe("SettingsPage Copy diagnostics", () => {
 
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     const text = writeText.mock.calls[0][0] as string;
-    expect(text).toMatch(/^Goop diagnostics\nGoop 0\.2\.1 \(Apple Silicon\)/);
+    expect(text).toMatch(/^Goop diagnostics\nGoop 0\.2\.1\n/);
     expect(text).toContain("Tesseract 5.5.4");
     expect(text).toContain("OCR languages installed: 2");
     expect(text).not.toContain("someone");
