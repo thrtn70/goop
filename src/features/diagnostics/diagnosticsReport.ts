@@ -17,7 +17,11 @@ const SEMVER = /^v?(\d{1,4}\.\d{1,4}\.\d{1,4})(?![\d.])/;
 const DATED = /^(\d{4}\.\d{2}\.\d{2})(?![\d])/;
 const FFMPEG = /^ffmpeg version n?(\d{1,3}(?:\.\d{1,3}){0,2})(?![\d.])/;
 const MACOS = /^macOS \d+(?:\.\d+){0,2}(?: \([0-9A-Za-z]{1,12}\))?$/;
-const WINDOWS = /^Windows \d+(?:\.\d+){0,3}$/;
+// Windows has no native version source; the browser's "Windows NT 10.0" also
+// covers Windows 11, so only the name is reported.
+const WINDOWS = /^Windows(?: \d+(?:\.\d+){0,3})?$/;
+// The pinned Windows Tesseract reports a dated build: 5.5.0.20241111.
+const TESSERACT = /^v?(\d{1,4}\.\d{1,4}\.\d{1,4}(?:\.\d{8})?)(?![\d.])/;
 const THEMES = new Set(["dark", "light", "system"]);
 const MAX_CONCURRENCY = 16;
 
@@ -26,7 +30,8 @@ function matched(pattern: RegExp, value: string | null | undefined): string {
 }
 
 function platform(os: string): string {
-  return MACOS.test(os) || WINDOWS.test(os) ? os : `Platform ${UNAVAILABLE}`;
+  if (MACOS.test(os)) return os;
+  return WINDOWS.test(os) ? "Windows" : `Platform ${UNAVAILABLE}`;
 }
 
 function count(value: number | null | undefined): string {
@@ -51,7 +56,7 @@ function toolsLine(input: DiagnosticsInput): string {
     `ffmpeg ${matched(FFMPEG, versions.ffmpeg)}`,
     `Ghostscript ${matched(SEMVER, versions.ghostscript)}`,
     `mutool ${matched(SEMVER, versions.mutool)}`,
-    `Tesseract ${matched(SEMVER, input.tesseract)}`,
+    `Tesseract ${matched(TESSERACT, input.tesseract)}`,
   ].join(" · ");
 }
 

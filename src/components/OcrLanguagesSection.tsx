@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import SettingsSection from "@/components/SettingsSection";
 import { api } from "@/ipc/commands";
 import type { IpcLanguagePack } from "@/ipc/commands";
@@ -26,7 +26,14 @@ function sortByName(a: IpcLanguagePack, b: IpcLanguagePack): number {
  * download UI mirrors the yt-dlp/gallery-dl pattern: per-code busy
  * flag, message under the button, error toast on failure.
  */
-export default function OcrLanguagesSection() {
+interface OcrLanguagesSectionProps {
+  /** Called with the installed pack count after each load, or null when it fails. */
+  readonly onInstalledCountChange?: (count: number | null) => void;
+}
+
+export default function OcrLanguagesSection({ onInstalledCountChange }: OcrLanguagesSectionProps = {}) {
+  const reportCount = useRef(onInstalledCountChange);
+  reportCount.current = onInstalledCountChange;
   const [installed, setInstalled] = useState<IpcLanguagePack[]>([]);
   const [available, setAvailable] = useState<IpcLanguagePack[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -44,7 +51,9 @@ export default function OcrLanguagesSection() {
       ]);
       setInstalled(inst);
       setAvailable(avail);
+      reportCount.current?.(inst.length);
     } catch (e) {
+      reportCount.current?.(null);
       setBusy((prev) => ({ ...prev, _global: formatError(e) }));
     } finally {
       setLoading(false);

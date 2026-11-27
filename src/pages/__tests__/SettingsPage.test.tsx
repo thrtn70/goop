@@ -49,6 +49,8 @@ const apiMocks = vi.hoisted(() => ({
     mutoolVersion: vi.fn(),
     tesseractVersion: vi.fn(),
     tessdataInstalled: vi.fn(),
+    tessdataAvailable: vi.fn(),
+    tessdataRemove: vi.fn(),
   },
   preset: { list: vi.fn(), save: vi.fn(), delete: vi.fn() },
   thumbnail: { get: vi.fn() },
@@ -106,6 +108,8 @@ beforeEach(() => {
   // Settings loads the OCR details for Copy diagnostics when it opens.
   apiMocks.sidecar.tesseractVersion.mockReset().mockResolvedValue("5.5.4");
   apiMocks.sidecar.tessdataInstalled.mockReset().mockResolvedValue([]);
+  apiMocks.sidecar.tessdataAvailable.mockReset().mockResolvedValue([]);
+  apiMocks.sidecar.tessdataRemove.mockReset().mockResolvedValue(undefined);
   // The sidecar-update tests swap in a stubbed loadVersions; put every action
   // back so each test starts from the store's actual implementations.
   restoreStoreActions();
@@ -370,7 +374,10 @@ describe("SettingsPage Copy diagnostics", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     apiMocks.sidecar.tesseractVersion.mockResolvedValue("5.5.4");
-    apiMocks.sidecar.tessdataInstalled.mockResolvedValue([{ code: "eng" }, { code: "deu" }]);
+    apiMocks.sidecar.tessdataInstalled.mockResolvedValue([
+      { code: "eng", display_name: "English", size_bytes: 1, bundled: true },
+      { code: "deu", display_name: "German", size_bytes: 1, bundled: false },
+    ]);
     useAppStore.setState({
       settings: { ...makeSettings(), output_dir: "/Users/someone/Goop", torbox_api_key: "tb_SECRET" },
       toasts: [],
@@ -387,6 +394,39 @@ describe("SettingsPage Copy diagnostics", () => {
     expect(text).not.toContain("someone");
     expect(text).not.toContain("tb_SECRET");
     expect(useAppStore.getState().toasts.at(-1)?.title).toBe("Diagnostics copied");
+  });
+
+  it("says so when there is no clipboard at all", async () => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    useAppStore.setState({ toasts: [] });
+    renderPage();
+
+    await userEvent.click(screen.getByRole("button", { name: "Copy diagnostics" }));
+
+    await waitFor(() =>
+      expect(useAppStore.getState().toasts.at(-1)).toMatchObject({ variant: "error", title: "Couldn't copy diagnostics" }),
+    );
+  });
+
+  it("reports the OCR language count the section shows after a removal", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const pack = (code: string, display_name: string) => ({ code, display_name, size_bytes: 1, bundled: false });
+    let removed = false;
+    apiMocks.sidecar.tessdataInstalled.mockImplementation(async () =>
+      removed ? [pack("eng", "English")] : [pack("eng", "English"), pack("deu", "German")],
+    );
+    apiMocks.sidecar.tessdataRemove.mockImplementation(async () => {
+      removed = true;
+    });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Remove German language pack" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove German language pack" })).toBeNull());
+    await userEvent.click(screen.getByRole("button", { name: "Copy diagnostics" }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0][0]).toContain("OCR languages installed: 1");
   });
 
   it("says so when the clipboard refuses", async () => {

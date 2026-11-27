@@ -135,10 +135,15 @@ describe("buildDiagnosticsReport", () => {
 
   it("names only a recognized platform and never claims a chip", () => {
     const windows = buildDiagnosticsReport({ ...input, versions: { ...input.versions, os: "Windows 10.0" } });
-    expect(windows.split("\n")[2]).toBe("Windows 10.0");
+    expect(windows.split("\n")[2]).toBe("Windows");
     expect(windows).not.toContain("Apple Silicon");
     expect(windows).not.toContain("macOS");
     const odd = buildDiagnosticsReport({ ...input, versions: { ...input.versions, os: "my-hostname.local" } });
     expect(odd.split("\n")[2]).toBe("Platform unavailable");
+  });
+
+  it("keeps the Windows Tesseract build number", () => {
+    const text = buildDiagnosticsReport({ ...input, tesseract: "5.5.0.20241111" });
+    expect(text).toContain("Tesseract 5.5.0.20241111");
   });
 });

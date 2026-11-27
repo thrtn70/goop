@@ -181,39 +181,39 @@ export default function SettingsPage() {
   }
 
   // The clipboard write must start inside the click (WebKit requires it), so
-  // the report never waits on these: they load with the page and show as
-  // unavailable until they arrive.
-  const [ocrDetails, setOcrDetails] = useState<{ tesseract: string | null; languages: number | null }>({
-    tesseract: null,
-    languages: null,
-  });
+  // the report never waits on these: the Tesseract version loads with the page
+  // and the language count follows the OCR Languages section below. Both show
+  // as unavailable until they arrive.
+  const [tesseractVersion, setTesseractVersion] = useState<string | null>(null);
+  const [ocrLanguageCount, setOcrLanguageCount] = useState<number | null>(null);
   useEffect(() => {
     let live = true;
-    void Promise.all([
-      api.sidecar.tesseractVersion().catch(() => null),
-      api.sidecar.tessdataInstalled().then(packs => packs.length).catch(() => null),
-    ]).then(([tesseract, languages]) => {
-      if (live) setOcrDetails({ tesseract, languages });
-    });
+    api.sidecar.tesseractVersion().then(
+      (value) => { if (live) setTesseractVersion(value); },
+      () => {},
+    );
     return () => {
       live = false;
     };
   }, []);
 
-  function handleCopyDiagnostics() {
+  async function handleCopyDiagnostics() {
     const { settings: current, history, jobs } = useAppStore.getState();
     const report = buildDiagnosticsReport({
       versions: version,
-      tesseract: ocrDetails.tesseract,
-      ocrLanguages: ocrDetails.languages,
+      tesseract: tesseractVersion,
+      ocrLanguages: ocrLanguageCount,
       settings: current,
       history: history.counts,
       jobs,
     });
-    navigator.clipboard.writeText(report).then(
-      () => enqueueToast({ variant: "info", title: "Diagnostics copied" }),
-      (e: unknown) => enqueueToast({ variant: "error", title: "Couldn't copy diagnostics", detail: formatError(e) }),
-    );
+    try {
+      // The first awaited call, so the write still starts within the click.
+      await navigator.clipboard.writeText(report);
+      enqueueToast({ variant: "info", title: "Diagnostics copied" });
+    } catch (e) {
+      enqueueToast({ variant: "error", title: "Couldn't copy diagnostics", detail: formatError(e) });
+    }
   }
 
   async function handleOpenLogsFolder() {
@@ -562,7 +562,7 @@ export default function SettingsPage() {
           </button>
           <button
             type="button"
-            onClick={handleCopyDiagnostics}
+            onClick={() => void handleCopyDiagnostics()}
             className="btn-press rounded-md bg-surface-2 px-3 py-1.5 text-xs text-fg-secondary transition duration-fast ease-out hover:text-fg"
           >
             Copy diagnostics
@@ -570,7 +570,7 @@ export default function SettingsPage() {
         </div>
       </SettingsSection>
 
-      <OcrLanguagesSection />
+      <OcrLanguagesSection onInstalledCountChange={setOcrLanguageCount} />
 
       <ImageFormatsSection />
 
