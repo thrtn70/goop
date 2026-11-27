@@ -47,6 +47,8 @@ const apiMocks = vi.hoisted(() => ({
     galleryDlVersion: vi.fn(),
     ghostscriptVersion: vi.fn(),
     mutoolVersion: vi.fn(),
+    tesseractVersion: vi.fn(),
+    tessdataInstalled: vi.fn(),
   },
   preset: { list: vi.fn(), save: vi.fn(), delete: vi.fn() },
   thumbnail: { get: vi.fn() },
@@ -344,6 +346,46 @@ describe("SettingsPage log folder", () => {
     expect(
       await screen.findByText(/Check that the selected folder exists/),
     ).toBeTruthy();
+  });
+});
+
+describe("SettingsPage Copy diagnostics", () => {
+  it("copies a report with no personal values and confirms it", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    apiMocks.sidecar.tesseractVersion.mockResolvedValue("5.5.4");
+    apiMocks.sidecar.tessdataInstalled.mockResolvedValue([{ code: "eng" }, { code: "deu" }]);
+    useAppStore.setState({
+      settings: { ...makeSettings(), output_dir: "/Users/someone/Goop", torbox_api_key: "tb_SECRET" },
+      toasts: [],
+    });
+    renderPage();
+
+    await userEvent.click(screen.getByRole("button", { name: "Copy diagnostics" }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const text = writeText.mock.calls[0][0] as string;
+    expect(text).toMatch(/^Goop diagnostics\nGoop 0\.2\.1 \(Apple Silicon\)/);
+    expect(text).toContain("Tesseract 5.5.4");
+    expect(text).toContain("OCR languages installed: 2");
+    expect(text).not.toContain("someone");
+    expect(text).not.toContain("tb_SECRET");
+    expect(useAppStore.getState().toasts.at(-1)?.title).toBe("Diagnostics copied");
+  });
+
+  it("says so when the clipboard refuses", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    apiMocks.sidecar.tesseractVersion.mockRejectedValue(new Error("missing"));
+    apiMocks.sidecar.tessdataInstalled.mockRejectedValue(new Error("missing"));
+    useAppStore.setState({ toasts: [] });
+    renderPage();
+
+    await userEvent.click(screen.getByRole("button", { name: "Copy diagnostics" }));
+
+    await waitFor(() =>
+      expect(useAppStore.getState().toasts.at(-1)).toMatchObject({ variant: "error", title: "Couldn't copy diagnostics" }),
+    );
   });
 });
 
