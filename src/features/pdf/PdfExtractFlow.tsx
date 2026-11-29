@@ -29,6 +29,7 @@ function PdfExtractFlow({ file, onDone }: PdfExtractFlowProps) {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
   const [totalPages, setTotalPages] = useState<number>(0);
   const [ranges, setRanges] = useWorkspaceDraftState<PageRange[]>("PdfExtractFlow.ranges", []);
+  const [rangesValid, setRangesValid] = useState(false);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfExtractFlow.error", null);
 
@@ -47,7 +48,8 @@ function PdfExtractFlow({ file, onDone }: PdfExtractFlowProps) {
     };
   }, [file, setError]);
 
-  const canApply = ranges.length > 0 && !busy;
+  // Valid text needs the page count, so this also waits for the probe.
+  const canApply = ranges.length > 0 && rangesValid && totalPages > 0 && !busy;
 
   async function handleApply() {
     if (!canApply) return;
@@ -74,7 +76,7 @@ function PdfExtractFlow({ file, onDone }: PdfExtractFlowProps) {
 
   return (
     <div className="flex flex-col gap-3">
-      <PdfSplitEditor totalPages={totalPages} ranges={ranges} onChange={setRanges} />
+      <PdfSplitEditor totalPages={totalPages} ranges={ranges} onChange={setRanges} onValidityChange={setRangesValid} />
       <div className="flex items-center gap-3 border-t border-subtle pt-3">
         <button
           type="button"

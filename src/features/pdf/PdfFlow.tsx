@@ -76,6 +76,7 @@ function PdfFlow({
   const [op, setOp] = useWorkspaceDraftState<PdfOperationKind>("PdfFlow.op", initialOp);
   const [totalPages, setTotalPages] = useState<number>(0);
   const [ranges, setRanges] = useWorkspaceDraftState<PageRange[]>("PdfFlow.ranges", []);
+  const [rangesValid, setRangesValid] = useState(false);
   const [quality, setQuality] = useWorkspaceDraftState<PdfQuality>("PdfFlow.quality", "ebook");
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfFlow." + op + ".error", null);
@@ -170,7 +171,7 @@ function PdfFlow({
   const canRun =
     files.length > 0 &&
     !busy &&
-    !(op === "split" && ranges.length === 0) &&
+    !(op === "split" && (ranges.length === 0 || !rangesValid)) &&
     (op !== "split" || totalPages > 0);
 
   return (
@@ -205,7 +206,7 @@ function PdfFlow({
       </div>
 
       {op === "split" && files.length === 1 && (
-        <PdfSplitEditor totalPages={totalPages} ranges={ranges} onChange={setRanges} />
+        <PdfSplitEditor totalPages={totalPages} ranges={ranges} onChange={setRanges} onValidityChange={setRangesValid} />
       )}
       {op === "compress" && files.length === 1 && (
         <PdfCompressPicker selected={quality} onSelect={setQuality} />

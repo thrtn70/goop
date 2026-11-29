@@ -281,3 +281,29 @@ for (const tool of ["convert", "compress"] as const) it(`${tool} keeps its loade
  await act(async () => request.resolve("job"));
  expect(screen.getByText("a.pdf")).toBeTruthy();
 });
+for (const [op, label] of [["split", "Split PDF"], ["extract_pages", "Extract to single PDF"]] as const) it(`${op} submits only page ranges that are valid now`, async () => {
+ render(<WorkspaceDraftProvider tool="convert"><PdfFlow files={["/docs/a.pdf"]} defaultOp={op} onFilesChanged={() => {}} onDone={() => {}} /></WorkspaceDraftProvider>);
+ const input = await screen.findByLabelText("Page ranges");
+ const action = () => screen.getByRole("button", {name: label}) as HTMLButtonElement;
+ fireEvent.change(input, {target: {value: "1-2"}});
+ await waitFor(() => expect(action().disabled).toBe(false));
+ fireEvent.change(input, {target: {value: "1-x"}});
+ await waitFor(() => expect(action().disabled).toBe(true));
+ fireEvent.click(action());
+ expect(mocks.open).not.toHaveBeenCalled(); expect(mocks.save).not.toHaveBeenCalled(); expect(mocks.pdf).not.toHaveBeenCalled();
+ fireEvent.change(input, {target: {value: "2-3"}});
+ await waitFor(() => expect(action().disabled).toBe(false));
+});
+it("extract_pages waits for the page count before restored ranges can submit", async () => {
+ const view = () => <WorkspaceDraftProvider tool="convert"><PdfFlow files={["/docs/a.pdf"]} defaultOp="extract_pages" onFilesChanged={() => {}} onDone={() => {}} /></WorkspaceDraftProvider>;
+ const first = render(view());
+ fireEvent.change(await screen.findByLabelText("Page ranges"), {target: {value: "1-2"}});
+ await waitFor(() => expect((screen.getByRole("button", {name: "Extract to single PDF"}) as HTMLButtonElement).disabled).toBe(false));
+ first.unmount();
+ const { api } = await import("@/ipc/commands");
+ vi.mocked(api.pdf.probe).mockReturnValueOnce(new Promise(() => {}));
+ render(view());
+ expect(((await screen.findByLabelText("Page ranges")) as HTMLInputElement).value).toBe("1-2");
+ await act(async () => {});
+ expect((screen.getByRole("button", {name: "Extract to single PDF"}) as HTMLButtonElement).disabled).toBe(true);
+});
