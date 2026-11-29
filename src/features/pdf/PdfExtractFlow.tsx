@@ -38,6 +38,8 @@ function PdfExtractFlow({ file, onDone }: PdfExtractFlowProps) {
 
   useEffect(() => {
     let cancelled = false;
+    // Each file reads its own count, even when it returns to one probed before.
+    setPageCount(null);
     void api.pdf
       .probe(file)
       .then((r) => {

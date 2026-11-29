@@ -102,6 +102,9 @@ function PdfFlow({
   // Probe the single file to get the page count for the split editor.
   useEffect(() => {
     let cancelled = false;
+    // Each selection reads its own count, even when it returns to a PDF that
+    // was probed before: the file may have changed in between.
+    setPageCount(null);
     if (files.length !== 1) return;
     const path = files[0];
     void api.pdf

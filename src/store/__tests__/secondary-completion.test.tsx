@@ -329,3 +329,23 @@ it("extract_pages waits for the page count before restored ranges can submit", a
  await act(async () => {});
  expect((screen.getByRole("button", {name: "Extract to single PDF"}) as HTMLButtonElement).disabled).toBe(true);
 });
+for (const op of ["split", "extract_pages"] as const) it(`${op} reads the page count again when you come back to a PDF`, async () => {
+ const { api } = await import("@/ipc/commands");
+ const label = op === "split" ? "Split PDF" : "Extract to single PDF";
+ const view = (files: string[]) => <WorkspaceDraftProvider tool="convert"><PdfFlow files={files} defaultOp={op} onFilesChanged={() => {}} onDone={() => {}} /></WorkspaceDraftProvider>;
+ vi.mocked(api.pdf.probe).mockResolvedValueOnce({pages: 10} as Awaited<ReturnType<typeof api.pdf.probe>>);
+ const { rerender } = render(view(["/docs/a.pdf"]));
+ fireEvent.change(await screen.findByLabelText("Page ranges"), {target: {value: "5-9"}});
+ await waitFor(() => expect((screen.getByRole("button", {name: label}) as HTMLButtonElement).disabled).toBe(false));
+ vi.mocked(api.pdf.probe).mockReturnValue(new Promise(() => {}));
+ try {
+  rerender(view(op === "split" ? ["/docs/a.pdf", "/docs/b.pdf"] : ["/docs/b.pdf"]));
+  await act(async () => {});
+  rerender(view(["/docs/a.pdf"]));
+  fireEvent.change(await screen.findByLabelText("Page ranges"), {target: {value: "5-9"}});
+  await act(async () => {});
+  expect((screen.getByRole("button", {name: label}) as HTMLButtonElement).disabled).toBe(true);
+ } finally {
+  vi.mocked(api.pdf.probe).mockResolvedValue({pages: 3} as Awaited<ReturnType<typeof api.pdf.probe>>);
+ }
+});
