@@ -74,7 +74,10 @@ function PdfFlow({
       ? "merge"
       : defaultOp;
   const [op, setOp] = useWorkspaceDraftState<PdfOperationKind>("PdfFlow.op", initialOp);
-  const [totalPages, setTotalPages] = useState<number>(0);
+  // A page count belongs to the PDF it was read from; a newer source has none
+  // until its own probe returns.
+  const [pageCount, setPageCount] = useState<{ path: string; pages: number } | null>(null);
+  const totalPages = files.length === 1 && pageCount?.path === files[0] ? pageCount.pages : 0;
   const [ranges, setRanges] = useWorkspaceDraftState<PageRange[]>("PdfFlow.ranges", []);
   const [rangesValid, setRangesValid] = useState(false);
   const [quality, setQuality] = useWorkspaceDraftState<PdfQuality>("PdfFlow.quality", "ebook");
@@ -99,14 +102,12 @@ function PdfFlow({
   // Probe the single file to get the page count for the split editor.
   useEffect(() => {
     let cancelled = false;
-    if (files.length !== 1) {
-      setTotalPages(0);
-      return;
-    }
+    if (files.length !== 1) return;
+    const path = files[0];
     void api.pdf
-      .probe(files[0])
+      .probe(path)
       .then((res) => {
-        if (!cancelled) setTotalPages(Number(res.pages));
+        if (!cancelled) setPageCount({ path, pages: Number(res.pages) });
       })
       .catch((e) => {
         if (!cancelled) setError(formatError(e));

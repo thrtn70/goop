@@ -291,8 +291,30 @@ for (const [op, label] of [["split", "Split PDF"], ["extract_pages", "Extract to
  await waitFor(() => expect(action().disabled).toBe(true));
  fireEvent.click(action());
  expect(mocks.open).not.toHaveBeenCalled(); expect(mocks.save).not.toHaveBeenCalled(); expect(mocks.pdf).not.toHaveBeenCalled();
+ fireEvent.change(input, {target: {value: "1-2-x"}});
+ await waitFor(() => expect(action().disabled).toBe(true));
  fireEvent.change(input, {target: {value: "2-3"}});
  await waitFor(() => expect(action().disabled).toBe(false));
+ mocks.open.mockResolvedValue("/out"); mocks.save.mockResolvedValue("/out/extract.pdf"); mocks.pdf.mockResolvedValue("job");
+ fireEvent.click(action());
+ await waitFor(() => expect(mocks.pdf).toHaveBeenCalledTimes(1));
+ const sent = JSON.stringify(mocks.pdf.mock.calls[0][0]);
+ expect(sent).toContain('{"start":2,"end":3}');
+ expect(sent).not.toContain('"start":1');
+});
+for (const op of ["split", "extract_pages"] as const) it(`${op} does not use the previous PDF's page count after the source changes`, async () => {
+ const { api } = await import("@/ipc/commands");
+ const label = op === "split" ? "Split PDF" : "Extract to single PDF";
+ const view = (file: string) => <WorkspaceDraftProvider tool="convert"><PdfFlow files={[file]} defaultOp={op} onFilesChanged={() => {}} onDone={() => {}} /></WorkspaceDraftProvider>;
+ vi.mocked(api.pdf.probe).mockResolvedValueOnce({pages: 10} as Awaited<ReturnType<typeof api.pdf.probe>>);
+ const { rerender } = render(view("/docs/a.pdf"));
+ fireEvent.change(await screen.findByLabelText("Page ranges"), {target: {value: "5-9"}});
+ await waitFor(() => expect((screen.getByRole("button", {name: label}) as HTMLButtonElement).disabled).toBe(false));
+ vi.mocked(api.pdf.probe).mockReturnValueOnce(new Promise(() => {}));
+ rerender(view("/docs/b.pdf"));
+ fireEvent.change(await screen.findByLabelText("Page ranges"), {target: {value: "5-9"}});
+ await act(async () => {});
+ expect((screen.getByRole("button", {name: label}) as HTMLButtonElement).disabled).toBe(true);
 });
 it("extract_pages waits for the page count before restored ranges can submit", async () => {
  const view = () => <WorkspaceDraftProvider tool="convert"><PdfFlow files={["/docs/a.pdf"]} defaultOp="extract_pages" onFilesChanged={() => {}} onDone={() => {}} /></WorkspaceDraftProvider>;

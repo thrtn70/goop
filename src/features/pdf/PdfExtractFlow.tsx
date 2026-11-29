@@ -27,7 +27,10 @@ function stemOf(p: string): string {
 
 function PdfExtractFlow({ file, onDone }: PdfExtractFlowProps) {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
-  const [totalPages, setTotalPages] = useState<number>(0);
+  // A page count belongs to the PDF it was read from; a newer file has none
+  // until its own probe returns.
+  const [pageCount, setPageCount] = useState<{ path: string; pages: number } | null>(null);
+  const totalPages = pageCount?.path === file ? pageCount.pages : 0;
   const [ranges, setRanges] = useWorkspaceDraftState<PageRange[]>("PdfExtractFlow.ranges", []);
   const [rangesValid, setRangesValid] = useState(false);
   const { busy, begin } = useWorkspaceOperation();
@@ -38,7 +41,7 @@ function PdfExtractFlow({ file, onDone }: PdfExtractFlowProps) {
     void api.pdf
       .probe(file)
       .then((r) => {
-        if (!cancelled) setTotalPages(Number(r.pages));
+        if (!cancelled) setPageCount({ path: file, pages: Number(r.pages) });
       })
       .catch((e) => {
         if (!cancelled) setError(formatError(e));

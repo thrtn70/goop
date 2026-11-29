@@ -27,17 +27,11 @@ export function parseRanges(input: string, totalPages: number): {
   for (const segment of trimmed.split(",")) {
     const seg = segment.trim();
     if (!seg) return { ranges: [], error: "Extra comma in range" };
-    let start: number;
-    let end: number;
-    if (seg.includes("-")) {
-      const [a, b] = seg.split("-").map((s) => s.trim());
-      start = Number(a);
-      end = Number(b);
-    } else {
-      start = Number(seg);
-      end = start;
-    }
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < 1) {
+    // The whole segment must be one page or one start-end pair.
+    const match = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(seg);
+    const start = match ? Number(match[1]) : NaN;
+    const end = match ? Number(match[2] ?? match[1]) : NaN;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < 1) {
       return { ranges: [], error: `"${seg}" isn't a valid range` };
     }
     if (end < start) return { ranges: [], error: `"${seg}" has end before start` };
