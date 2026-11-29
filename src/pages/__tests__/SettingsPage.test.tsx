@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import SettingsPage from "@/pages/SettingsPage";
@@ -406,6 +406,37 @@ describe("SettingsPage Copy diagnostics", () => {
     await waitFor(() =>
       expect(useAppStore.getState().toasts.at(-1)).toMatchObject({ variant: "error", title: "Couldn't copy diagnostics" }),
     );
+  });
+
+  it("keeps the newest OCR language count when two reloads finish out of order", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const pack = (code: string, display_name: string) => ({ code, display_name, size_bytes: 1, bundled: false });
+    type Packs = ReturnType<typeof pack>[];
+    const reloads: Array<(packs: Packs) => void> = [];
+    apiMocks.sidecar.tessdataInstalled
+      .mockResolvedValueOnce([pack("eng", "English"), pack("deu", "German"), pack("fra", "French")])
+      .mockImplementation(() => new Promise<Packs>(done => { reloads.push(done); }));
+    const removals: Array<() => void> = [];
+    apiMocks.sidecar.tessdataRemove.mockImplementation(() => new Promise<void>(done => { removals.push(done); }));
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Remove German language pack" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove French language pack" }));
+    expect(removals).toHaveLength(2);
+    await act(async () => removals[0]());
+    await waitFor(() => expect(reloads).toHaveLength(1));
+    await act(async () => removals[1]());
+    await waitFor(() => expect(reloads).toHaveLength(2));
+    await act(async () => {
+      reloads[1]([pack("eng", "English")]);
+      reloads[0]([pack("eng", "English"), pack("fra", "French")]);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Copy diagnostics" }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0][0]).toContain("OCR languages installed: 1");
+    expect(screen.queryByRole("button", { name: "Remove French language pack" })).toBeNull();
   });
 
   it("reports the OCR language count the section shows after a removal", async () => {
