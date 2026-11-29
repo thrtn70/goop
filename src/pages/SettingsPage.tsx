@@ -12,6 +12,7 @@ import OcrLanguagesSection from "@/components/OcrLanguagesSection";
 import ImageFormatsSection from "@/components/ImageFormatsSection";
 import PresetManager from "@/features/presets/PresetManager";
 import { useAppVersion } from "@/hooks/useAppVersion";
+import { buildDiagnosticsReport } from "@/features/diagnostics/diagnosticsReport";
 
 const COOKIES_ANCHOR_ID = "cookies-from-browser";
 
@@ -176,6 +177,42 @@ export default function SettingsPage() {
       await api.update.openReleasesPage();
     } catch (e) {
       setErr(formatError(e));
+    }
+  }
+
+  // The clipboard write must start inside the click (WebKit requires it), so
+  // the report never waits on these: the Tesseract version loads with the page
+  // and the language count follows the OCR Languages section below. Both show
+  // as unavailable until they arrive.
+  const [tesseractVersion, setTesseractVersion] = useState<string | null>(null);
+  const [ocrLanguageCount, setOcrLanguageCount] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.sidecar.tesseractVersion().then(
+      (value) => { if (live) setTesseractVersion(value); },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  async function handleCopyDiagnostics() {
+    const { settings: current, history, jobs } = useAppStore.getState();
+    const report = buildDiagnosticsReport({
+      versions: version,
+      tesseract: tesseractVersion,
+      ocrLanguages: ocrLanguageCount,
+      settings: current,
+      history: history.counts,
+      jobs,
+    });
+    try {
+      // The first awaited call, so the write still starts within the click.
+      await navigator.clipboard.writeText(report);
+      enqueueToast({ variant: "info", title: "Diagnostics copied" });
+    } catch (e) {
+      enqueueToast({ variant: "error", title: "Couldn't copy diagnostics", detail: formatError(e) });
     }
   }
 
@@ -513,7 +550,7 @@ export default function SettingsPage() {
 
       <SettingsSection
         title="Diagnostics"
-        description="Goop keeps a week of daily log files. If something goes wrong, they are what to attach to a bug report."
+        description="Goop keeps a week of daily log files. If something goes wrong, they are what to attach to a bug report. Copy diagnostics copies versions, settings and counts, with no file paths, links or keys."
       >
         <div className="flex items-center gap-3">
           <button
@@ -523,10 +560,17 @@ export default function SettingsPage() {
           >
             Open log folder
           </button>
+          <button
+            type="button"
+            onClick={() => void handleCopyDiagnostics()}
+            className="btn-press rounded-md bg-surface-2 px-3 py-1.5 text-xs text-fg-secondary transition duration-fast ease-out hover:text-fg"
+          >
+            Copy diagnostics
+          </button>
         </div>
       </SettingsSection>
 
-      <OcrLanguagesSection />
+      <OcrLanguagesSection onInstalledCountChange={setOcrLanguageCount} />
 
       <ImageFormatsSection />
 

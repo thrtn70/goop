@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import SettingsSection from "@/components/SettingsSection";
 import { api } from "@/ipc/commands";
 import type { IpcLanguagePack } from "@/ipc/commands";
@@ -26,7 +26,14 @@ function sortByName(a: IpcLanguagePack, b: IpcLanguagePack): number {
  * download UI mirrors the yt-dlp/gallery-dl pattern: per-code busy
  * flag, message under the button, error toast on failure.
  */
-export default function OcrLanguagesSection() {
+interface OcrLanguagesSectionProps {
+  /** Called with the installed pack count after each load, or null when it fails. */
+  readonly onInstalledCountChange?: (count: number | null) => void;
+}
+
+export default function OcrLanguagesSection({ onInstalledCountChange }: OcrLanguagesSectionProps = {}) {
+  const reportCount = useRef(onInstalledCountChange);
+  reportCount.current = onInstalledCountChange;
   const [installed, setInstalled] = useState<IpcLanguagePack[]>([]);
   const [available, setAvailable] = useState<IpcLanguagePack[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -35,19 +42,27 @@ export default function OcrLanguagesSection() {
   // "downloading"/"removing"/<message> records the latest action.
   const [busy, setBusy] = useState<Record<string, string>>({});
 
+  // Two changes can overlap, and their reloads can finish out of order. Only
+  // the newest reload may update the list and the reported count.
+  const latestRefresh = useRef(0);
   const refresh = useCallback(async () => {
+    const request = ++latestRefresh.current;
     setLoading(true);
     try {
       const [inst, avail] = await Promise.all([
         api.sidecar.tessdataInstalled(),
         api.sidecar.tessdataAvailable(),
       ]);
+      if (request !== latestRefresh.current) return;
       setInstalled(inst);
       setAvailable(avail);
+      reportCount.current?.(inst.length);
     } catch (e) {
+      if (request !== latestRefresh.current) return;
+      reportCount.current?.(null);
       setBusy((prev) => ({ ...prev, _global: formatError(e) }));
     } finally {
-      setLoading(false);
+      if (request === latestRefresh.current) setLoading(false);
     }
   }, []);
 
