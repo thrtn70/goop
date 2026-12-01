@@ -2,7 +2,7 @@ import { beginRecognizeSession, cancelRecognizeSubmission, clearRecognizeSession
 import { useWorkspaceOperation } from "@/store/workspaceOperations";
 import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useNavigate } from "react-router-dom";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -23,8 +23,33 @@ import type { ImageOcrOutput } from "@/types";
 // hint; an off-by-a-little mismatch just hides the hint, never breaks.
 const PREVIEW_CHAR_CAP = 100_000;
 
+// Only Windows paths use a backslash as a separator; on macOS it can be part
+// of a file name.
 function basename(p: string): string {
-  return p.replace(/\\/g, "/").split("/").pop() ?? p;
+  const windows = /^[A-Za-z]:[\\/]|^\\\\/.test(p);
+  return (windows ? p.replace(/\\/g, "/") : p).split("/").pop() || p;
+}
+
+const MAX_LISTED_NAMES = 10;
+// handoff_resolve checks at most this many paths per call.
+const MAX_CHECKED_PATHS = 200;
+
+interface DropNote {
+  readonly title: string;
+  readonly detail?: string;
+  readonly names: readonly string[];
+}
+
+/** Which of these paths are regular files now. A folder named like a PDF is not. */
+async function regularFiles(paths: readonly string[]): Promise<string[]> {
+  if (paths.length === 0) return [];
+  try {
+    const resolved = await api.handoff.resolve(paths.map((output_path) => ({ output_path })));
+    return paths.filter((_, i) => (resolved[i]?.paths.length ?? 0) > 0);
+  } catch {
+    // The check is only a guard; if it can't run, keep the earlier behavior.
+    return [...paths];
+  }
 }
 
 /**
@@ -93,34 +118,37 @@ function RecognizePage() {
   }, []);
 
   // Recognize reads one file at a time. A drop of several usable files is
-  // refused rather than silently using the first; unusable files are named.
-  const addFromPaths = useCallback((paths: string[]) => {
-    const usable = paths.filter(isRecognizable);
-    const skipped = paths.filter((path) => !isRecognizable(path)).map(basename);
+  // refused rather than silently using the first; unusable files are named on
+  // the page. Only the newest drop or pick may change the source.
+  const [dropNote, setDropNote] = useState<DropNote | null>(null);
+  const latestAdd = useRef(0);
+  useEffect(() => () => { latestAdd.current++; }, []);
+  const addFromPaths = useCallback(async (paths: string[]) => {
+    const request = ++latestAdd.current;
+    const candidates = paths.filter(isRecognizable);
+    const usable = candidates.length > MAX_CHECKED_PATHS ? candidates : await regularFiles(candidates);
+    if (request !== latestAdd.current) return;
+    const skipped = paths.filter((path) => !usable.includes(path)).map(basename);
     if (usable.length > 1) {
-      enqueueToast({
-        variant: "info",
+      setDropNote({
         title: "Choose one PDF or image",
         detail: `Recognize reads one file at a time; ${usable.length} were dropped.`,
+        names: [],
       });
       return;
     }
     if (usable.length === 0) {
-      if (skipped.length > 0) {
-        enqueueToast({ variant: "info", title: "Choose a PDF or image", detail: `Recognize can't read ${skipped.join(", ")}.` });
-      }
+      setDropNote(skipped.length > 0 ? { title: "Choose a PDF or image", detail: "Recognize can't read:", names: skipped } : null);
       return;
     }
     setInput(usable[0]);
     clearRecognizeSession();
-    if (skipped.length > 0) {
-      enqueueToast({
-        variant: "info",
-        title: `Skipped ${skipped.length} ${skipped.length === 1 ? "file" : "files"} Recognize can't read`,
-        detail: skipped.join(", "),
-      });
-    }
-  }, [setInput, enqueueToast]);
+    setDropNote(
+      skipped.length > 0
+        ? { title: `Skipped ${skipped.length} ${skipped.length === 1 ? "file" : "files"} Recognize can't read`, names: skipped }
+        : null,
+    );
+  }, [setInput]);
 
   const handleBrowse = useCallback(async () => {
     try {
@@ -130,7 +158,7 @@ function RecognizePage() {
         filters: [{ name: "Documents & images", extensions: RECOGNIZE_EXTENSIONS }],
       });
       if (!picked) return;
-      addFromPaths([picked as string]);
+      void addFromPaths([picked as string]);
     } catch (e) {
       enqueueToast({
         variant: "error",
@@ -183,7 +211,7 @@ function RecognizePage() {
         </p>
       </div>
 
-      <DropZone onFiles={addFromPaths}>
+      <DropZone onFiles={(paths) => void addFromPaths(paths)}>
         <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
           <p className="text-sm text-fg-secondary">
             {input ? "Drop another file to replace, or" : "Drop a PDF or image here, or"}
@@ -198,6 +226,26 @@ function RecognizePage() {
           <p className="text-xs text-fg-muted">PDF, PNG, JPEG, WebP, BMP, TIFF</p>
         </div>
       </DropZone>
+
+      {/* Always mounted so VoiceOver hears each new note. */}
+      <div role="status" aria-label="Dropped files" className="text-xs text-fg-secondary">
+        {dropNote && (
+          <div className="mt-1 flex flex-col gap-1">
+            <p className="font-medium text-fg">{dropNote.title}</p>
+            {dropNote.detail && <p>{dropNote.detail}</p>}
+            {dropNote.names.length > 0 && (
+              <ul className="flex flex-col gap-0.5">
+                {dropNote.names.slice(0, MAX_LISTED_NAMES).map((name, i) => (
+                  <li key={`${i}:${name}`} className="break-all">{name}</li>
+                ))}
+                {dropNote.names.length > MAX_LISTED_NAMES && (
+                  <li>and {dropNote.names.length - MAX_LISTED_NAMES} more</li>
+                )}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
 
       {input && (
         <div className="flex items-center gap-2 rounded-md border border-subtle bg-surface-1 px-3 py-2 text-sm">

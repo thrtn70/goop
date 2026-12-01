@@ -3,7 +3,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "@/store/appStore";
 import type { Job } from "@/types";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, within, cleanup, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import QueueRow from "@/features/queue/QueueRow";
@@ -15,7 +15,9 @@ import RecognizeResultPane from "@/features/recognize/RecognizeResultPane";
 
 // --- Mocks ---
 
-const { mockTessInstalled, mockReveal, dropHandlers } = vi.hoisted(() => ({
+const { mockTessInstalled, mockReveal, dropHandlers, folders, mockResolve } = vi.hoisted(() => ({
+  folders: new Set<string>(),
+  mockResolve: vi.fn(),
   mockTessInstalled: vi.fn(),
   mockReveal: vi.fn(),
   dropHandlers: [] as Array<(event: { payload: { type: string; paths?: string[] } }) => void>,
@@ -25,6 +27,7 @@ vi.mock("@/ipc/commands", () => ({
   api: {
     sidecar: { tessdataInstalled: () => mockTessInstalled() },
     pdf: { run: vi.fn(), recognizePeekText: vi.fn() },
+    handoff: { resolve: (sources: { output_path: string }[]) => mockResolve(sources) },
     queue: { moveToTop: vi.fn().mockResolvedValue(undefined), list: vi.fn().mockResolvedValue([]), reveal: (p: string) => mockReveal(p) },
   },
   pdfRecognizeText: (
@@ -65,6 +68,10 @@ beforeEach(() => {
   ]);
   mockReveal.mockResolvedValue(undefined);
   mockNavigate.mockReset();
+  folders.clear();
+  mockResolve.mockImplementation(async (sources: { output_path: string }[]) =>
+    sources.map(({ output_path }) => (folders.has(output_path) ? { paths: [], missing: 1 } : { paths: [output_path], missing: 0 })),
+  );
 });
 
 afterEach(() => {
@@ -402,25 +409,61 @@ async function drop(paths: string[]) {
  await waitFor(() => expect(dropHandlers.length).toBeGreaterThan(0));
  act(() => dropHandlers.forEach(handler => handler({payload: {type: "drop", paths}})));
 }
+const dropNote = () => screen.getByRole("status", {name: "Dropped files"});
 describe("Recognize drops", () => {
  beforeEach(() => { clearWorkspaceDrafts("recognize"); clearRecognizeSession(); useAppStore.setState({toasts: []}); });
  it("refuses a drop of several PDFs or images and keeps the current file", async () => {
   render(view()); await pick("/a.png");
   await drop(["/b.pdf", "/c.png"]);
+  await waitFor(() => expect(dropNote().textContent).toContain("Choose one PDF or image"));
   expect(screen.getByText("a.png")).toBeTruthy();
   expect(screen.queryByText("b.pdf")).toBeNull();
-  expect(useAppStore.getState().toasts.at(-1)).toMatchObject({title: "Choose one PDF or image"});
  });
  it("uses the one usable file in a mixed drop and names what was skipped", async () => {
   render(view());
   await drop(["/notes.txt", "/scan.pdf", "/clip.mov"]);
   expect(await screen.findByText("scan.pdf")).toBeTruthy();
-  expect(useAppStore.getState().toasts.at(-1)).toMatchObject({title: "Skipped 2 files Recognize can't read", detail: "notes.txt, clip.mov"});
+  expect(dropNote().textContent).toContain("Skipped 2 files Recognize can't read");
+  expect(within(dropNote()).getByText("notes.txt")).toBeTruthy();
+  expect(within(dropNote()).getByText("clip.mov")).toBeTruthy();
  });
  it("says so when nothing in the drop can be read", async () => {
   render(view()); await pick("/a.png");
   await drop(["/notes.txt"]);
+  await waitFor(() => expect(dropNote().textContent).toContain("Choose a PDF or image"));
+  expect(within(dropNote()).getByText("notes.txt")).toBeTruthy();
   expect(screen.getByText("a.png")).toBeTruthy();
-  expect(useAppStore.getState().toasts.at(-1)).toMatchObject({title: "Choose a PDF or image", detail: "Recognize can't read notes.txt."});
+ });
+ it("does not count a folder named like a PDF as a second file", async () => {
+  folders.add("/Archive.pdf");
+  render(view());
+  await drop(["/scan.pdf", "/Archive.pdf"]);
+  expect(await screen.findByText("scan.pdf")).toBeTruthy();
+  expect(dropNote().textContent).not.toContain("Choose one");
+  expect(within(dropNote()).getByText("Archive.pdf")).toBeTruthy();
+ });
+ it("lets a newer pick win over a drop that is still being checked", async () => {
+  render(view());
+  let finish!: (value: unknown) => void;
+  mockResolve.mockImplementationOnce(() => new Promise(done => { finish = done; }));
+  await drop(["/late.pdf"]);
+  await pick("/b.png");
+  await act(async () => finish([{ paths: ["/late.pdf"], missing: 0 }]));
+  expect(screen.getByText("b.png")).toBeTruthy();
+  expect(screen.queryByText("late.pdf")).toBeNull();
+ });
+ it("shows every skipped name in full, even long ones", async () => {
+  const long = `${"x".repeat(200)}.docx`;
+  render(view());
+  await drop(["/scan.pdf", `/${long}`, "/notes.txt"]);
+  await screen.findByText("scan.pdf");
+  expect(within(dropNote()).getByText(long)).toBeTruthy();
+  expect(within(dropNote()).getByText("notes.txt")).toBeTruthy();
+ });
+ it("keeps a backslash that is part of a macOS file name", async () => {
+  render(view());
+  await drop(["/scan.pdf", "/Users/me/meeting\\notes.txt"]);
+  await screen.findByText("scan.pdf");
+  expect(within(dropNote()).getByText("meeting\\notes.txt")).toBeTruthy();
  });
 });
