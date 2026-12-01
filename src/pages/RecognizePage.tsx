@@ -92,12 +92,35 @@ function RecognizePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Recognize reads one file at a time. A drop of several usable files is
+  // refused rather than silently using the first; unusable files are named.
   const addFromPaths = useCallback((paths: string[]) => {
-    const first = paths.find(isRecognizable);
-    if (!first) return;
-    setInput(first);
+    const usable = paths.filter(isRecognizable);
+    const skipped = paths.filter((path) => !isRecognizable(path)).map(basename);
+    if (usable.length > 1) {
+      enqueueToast({
+        variant: "info",
+        title: "Choose one PDF or image",
+        detail: `Recognize reads one file at a time; ${usable.length} were dropped.`,
+      });
+      return;
+    }
+    if (usable.length === 0) {
+      if (skipped.length > 0) {
+        enqueueToast({ variant: "info", title: "Choose a PDF or image", detail: `Recognize can't read ${skipped.join(", ")}.` });
+      }
+      return;
+    }
+    setInput(usable[0]);
     clearRecognizeSession();
-  }, [setInput]);
+    if (skipped.length > 0) {
+      enqueueToast({
+        variant: "info",
+        title: `Skipped ${skipped.length} ${skipped.length === 1 ? "file" : "files"} Recognize can't read`,
+        detail: skipped.join(", "),
+      });
+    }
+  }, [setInput, enqueueToast]);
 
   const handleBrowse = useCallback(async () => {
     try {

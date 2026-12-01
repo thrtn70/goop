@@ -15,9 +15,10 @@ import RecognizeResultPane from "@/features/recognize/RecognizeResultPane";
 
 // --- Mocks ---
 
-const { mockTessInstalled, mockReveal } = vi.hoisted(() => ({
+const { mockTessInstalled, mockReveal, dropHandlers } = vi.hoisted(() => ({
   mockTessInstalled: vi.fn(),
   mockReveal: vi.fn(),
+  dropHandlers: [] as Array<(event: { payload: { type: string; paths?: string[] } }) => void>,
 }));
 
 vi.mock("@/ipc/commands", () => ({
@@ -36,7 +37,12 @@ vi.mock("@/ipc/commands", () => ({
 
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
-    onDragDropEvent: () => Promise.resolve(() => {}),
+    onDragDropEvent: (handler: (typeof dropHandlers)[number]) => {
+      dropHandlers.push(handler);
+      return Promise.resolve(() => {
+        dropHandlers.splice(dropHandlers.indexOf(handler), 1);
+      });
+    },
   }),
 }));
 
@@ -390,4 +396,31 @@ it("keeps the accepted Recognize snapshot when an older Move to top list resolve
   expect(useRecognizeSession.getState()).toMatchObject({ phase: "running", jobId: "recognizing", error: null, recovery: null });
   expect(screen.getByRole("button", { name: "Recognizing…" })).toBeTruthy();
   expect(screen.queryByText(/no longer in the queue/)).toBeNull();
+});
+
+async function drop(paths: string[]) {
+ await waitFor(() => expect(dropHandlers.length).toBeGreaterThan(0));
+ act(() => dropHandlers.forEach(handler => handler({payload: {type: "drop", paths}})));
+}
+describe("Recognize drops", () => {
+ beforeEach(() => { clearWorkspaceDrafts("recognize"); clearRecognizeSession(); useAppStore.setState({toasts: []}); });
+ it("refuses a drop of several PDFs or images and keeps the current file", async () => {
+  render(view()); await pick("/a.png");
+  await drop(["/b.pdf", "/c.png"]);
+  expect(screen.getByText("a.png")).toBeTruthy();
+  expect(screen.queryByText("b.pdf")).toBeNull();
+  expect(useAppStore.getState().toasts.at(-1)).toMatchObject({title: "Choose one PDF or image"});
+ });
+ it("uses the one usable file in a mixed drop and names what was skipped", async () => {
+  render(view());
+  await drop(["/notes.txt", "/scan.pdf", "/clip.mov"]);
+  expect(await screen.findByText("scan.pdf")).toBeTruthy();
+  expect(useAppStore.getState().toasts.at(-1)).toMatchObject({title: "Skipped 2 files Recognize can't read", detail: "notes.txt, clip.mov"});
+ });
+ it("says so when nothing in the drop can be read", async () => {
+  render(view()); await pick("/a.png");
+  await drop(["/notes.txt"]);
+  expect(screen.getByText("a.png")).toBeTruthy();
+  expect(useAppStore.getState().toasts.at(-1)).toMatchObject({title: "Choose a PDF or image", detail: "Recognize can't read notes.txt."});
+ });
 });
