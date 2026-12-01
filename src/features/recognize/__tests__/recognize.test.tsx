@@ -466,4 +466,42 @@ describe("Recognize drops", () => {
   await screen.findByText("scan.pdf");
   expect(within(dropNote()).getByText("meeting\\notes.txt")).toBeTruthy();
  });
+ it("checks a large drop in batches instead of trusting file names", async () => {
+  const folderPaths = Array.from({length: 200}, (_, i) => `/Folder${i}.pdf`);
+  folderPaths.forEach(path => folders.add(path));
+  render(view());
+  await drop(["/scan.pdf", ...folderPaths]);
+  expect(await screen.findByText("scan.pdf")).toBeTruthy();
+  expect(dropNote().textContent).toContain("Skipped 200 files");
+  expect(dropNote().textContent).toContain("and 190 more");
+  expect(mockResolve.mock.calls.length).toBeGreaterThan(1);
+  for (const [sources] of mockResolve.mock.calls) expect((sources as unknown[]).length).toBeLessThanOrEqual(200);
+ });
+ it("keeps the current file and says so when the drop can't be checked", async () => {
+  render(view()); await pick("/a.png");
+  mockResolve.mockRejectedValueOnce(new Error("check failed"));
+  await drop(["/Archive.pdf"]);
+  await waitFor(() => expect(dropNote().textContent).toContain("Couldn't check the dropped files"));
+  expect(screen.getByText("a.png")).toBeTruthy();
+  expect(screen.queryByText("Archive.pdf", {selector: "*:not(li)"})).toBeNull();
+ });
+ it("does not bring back a pending drop after Remove", async () => {
+  render(view()); await pick("/a.png");
+  let finish!: (value: unknown) => void;
+  mockResolve.mockImplementationOnce(() => new Promise(done => { finish = done; }));
+  await drop(["/late.pdf"]);
+  fireEvent.click(screen.getByRole("button", {name: "Remove"}));
+  await act(async () => finish([{ paths: ["/late.pdf"], missing: 0 }]));
+  expect(screen.queryByText("late.pdf")).toBeNull();
+  expect(screen.queryByText("a.png")).toBeNull();
+ });
+ it("updates the note again when the same drop is refused twice", async () => {
+  render(view());
+  await drop(["/b.pdf", "/c.png"]);
+  await waitFor(() => expect(dropNote().textContent).toContain("Choose one PDF or image"));
+  const first = dropNote().firstElementChild;
+  await drop(["/b.pdf", "/c.png"]);
+  await waitFor(() => expect(dropNote().firstElementChild).not.toBe(first));
+  expect(dropNote().textContent).toContain("Choose one PDF or image");
+ });
 });
