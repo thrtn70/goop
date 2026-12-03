@@ -74,8 +74,12 @@ function PdfFlow({
       ? "merge"
       : defaultOp;
   const [op, setOp] = useWorkspaceDraftState<PdfOperationKind>("PdfFlow.op", initialOp);
-  const [totalPages, setTotalPages] = useState<number>(0);
+  // A page count belongs to the PDF it was read from; a newer source has none
+  // until its own probe returns.
+  const [pageCount, setPageCount] = useState<{ path: string; pages: number } | null>(null);
+  const totalPages = files.length === 1 && pageCount?.path === files[0] ? pageCount.pages : 0;
   const [ranges, setRanges] = useWorkspaceDraftState<PageRange[]>("PdfFlow.ranges", []);
+  const [rangesValid, setRangesValid] = useState(false);
   const [quality, setQuality] = useWorkspaceDraftState<PdfQuality>("PdfFlow.quality", "ebook");
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfFlow." + op + ".error", null);
@@ -98,14 +102,15 @@ function PdfFlow({
   // Probe the single file to get the page count for the split editor.
   useEffect(() => {
     let cancelled = false;
-    if (files.length !== 1) {
-      setTotalPages(0);
-      return;
-    }
+    // Each selection reads its own count, even when it returns to a PDF that
+    // was probed before: the file may have changed in between.
+    setPageCount(null);
+    if (files.length !== 1) return;
+    const path = files[0];
     void api.pdf
-      .probe(files[0])
+      .probe(path)
       .then((res) => {
-        if (!cancelled) setTotalPages(Number(res.pages));
+        if (!cancelled) setPageCount({ path, pages: Number(res.pages) });
       })
       .catch((e) => {
         if (!cancelled) setError(formatError(e));
@@ -170,7 +175,7 @@ function PdfFlow({
   const canRun =
     files.length > 0 &&
     !busy &&
-    !(op === "split" && ranges.length === 0) &&
+    !(op === "split" && (ranges.length === 0 || !rangesValid)) &&
     (op !== "split" || totalPages > 0);
 
   return (
@@ -205,7 +210,7 @@ function PdfFlow({
       </div>
 
       {op === "split" && files.length === 1 && (
-        <PdfSplitEditor totalPages={totalPages} ranges={ranges} onChange={setRanges} />
+        <PdfSplitEditor totalPages={totalPages} ranges={ranges} onChange={setRanges} onValidityChange={setRangesValid} />
       )}
       {op === "compress" && files.length === 1 && (
         <PdfCompressPicker selected={quality} onSelect={setQuality} />

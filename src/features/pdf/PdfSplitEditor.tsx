@@ -1,11 +1,13 @@
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import type { PageRange } from "@/types";
 
 interface PdfSplitEditorProps {
   totalPages: number;
   ranges: PageRange[];
   onChange: (ranges: PageRange[]) => void;
+  /** Whether the text as typed now is a valid set of ranges for this file. */
+  onValidityChange?: (valid: boolean) => void;
 }
 
 /**
@@ -25,17 +27,11 @@ export function parseRanges(input: string, totalPages: number): {
   for (const segment of trimmed.split(",")) {
     const seg = segment.trim();
     if (!seg) return { ranges: [], error: "Extra comma in range" };
-    let start: number;
-    let end: number;
-    if (seg.includes("-")) {
-      const [a, b] = seg.split("-").map((s) => s.trim());
-      start = Number(a);
-      end = Number(b);
-    } else {
-      start = Number(seg);
-      end = start;
-    }
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < 1) {
+    // The whole segment must be one page or one start-end pair.
+    const match = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(seg);
+    const start = match ? Number(match[1]) : NaN;
+    const end = match ? Number(match[2] ?? match[1]) : NaN;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < 1) {
       return { ranges: [], error: `"${seg}" isn't a valid range` };
     }
     if (end < start) return { ranges: [], error: `"${seg}" has end before start` };
@@ -51,9 +47,17 @@ export default function PdfSplitEditor({
   totalPages,
   ranges: _parentRanges,
   onChange,
+  onValidityChange,
 }: PdfSplitEditorProps) {
   const [input, setInput] = useWorkspaceDraftState("PdfSplitEditor.input", "");
   const { ranges, error } = useMemo(() => parseRanges(input, totalPages), [input, totalPages]);
+
+  // The parent keeps the last valid ranges, so it also needs to know whether
+  // the text as typed now is valid; invalid text must not submit old ranges.
+  // Kept out of saved drafts: it is derived from the text and the page count.
+  useEffect(() => {
+    onValidityChange?.(!error);
+  }, [error, onValidityChange]);
 
   // Keep the parent in sync whenever parsing succeeds.
   useMemoEffect(() => {
@@ -95,7 +99,6 @@ export default function PdfSplitEditor({
 // Tiny helper — like useEffect but resets dependency-comparison for the
 // case where the effect body owns the reference (avoids an unstable
 // `onChange` prop causing an infinite loop).
-import { useEffect } from "react";
 function useMemoEffect(cb: () => void, deps: unknown[]): void {
   useEffect(() => {
     cb();
