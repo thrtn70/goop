@@ -61,4 +61,14 @@ describe("PdfSplitEditor parseRanges", () => {
     expect(out.ranges).toEqual([]);
     expect(out.error).toMatch(/Extra comma/);
   });
+
+  it("rejects a segment with more than one dash or trailing text", () => {
+    for (const bad of ["1-2-x", "1-2-3", "2-x", "x-2", "1-", "-1", "1x"]) {
+      expect(parseRanges(bad, 5).error).toBe(`"${bad}" isn't a valid range`);
+    }
+  });
+
+  it("still accepts spaces around the dash", () => {
+    expect(parseRanges(" 1 - 3 , 5", 5)).toEqual({ ranges: [{ start: 1, end: 3 }, { start: 5, end: 5 }], error: null });
+  });
 });
