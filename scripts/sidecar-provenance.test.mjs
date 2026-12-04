@@ -55,13 +55,19 @@ test("Ghostscript resources are replaced on every run", () => {
 // the pinned URLs stopped resolving, so a fresh release fetch failed. The
 // archived snapshots serve the same bytes, held by the unchanged digests.
 test("macOS ffmpeg and ffprobe come from fixed archive snapshots with the reviewed digests", () => {
-  const snapshot = (file) =>
-    new RegExp(
-      `fetch_verified "https://web\\.archive\\.org/web/[0-9]{14}id_/https://www\\.osxexperts\\.net/${file}\\.zip"`,
-    );
-  assert.match(script, snapshot("ffmpeg7arm"));
-  assert.match(script, snapshot("ffprobe7arm"));
+  const pinned = (snapshot, file, digest) =>
+    `    fetch_verified "https://web.archive.org/web/${snapshot}id_/https://www.osxexperts.net/${file}.zip" \\\n` +
+    `      "${digest}" \\\n` +
+    `      /tmp/${file}.zip\n`;
+  assert.ok(
+    script.includes(
+      pinned("20260527053502", "ffmpeg7arm", "563111a239fe70d2e5c84a5382204a7d0bf0a332385a92a44baff36d313e27f2"),
+    ),
+  );
+  assert.ok(
+    script.includes(
+      pinned("20240417234054", "ffprobe7arm", "e5ae34ee2f0b3594892a695fd733646904bbc7eb40af3b359ed91538ddcb5513"),
+    ),
+  );
   assert.doesNotMatch(script, /fetch_verified "https:\/\/osxexperts\.net\//);
-  assert.match(script, /"563111a239fe70d2e5c84a5382204a7d0bf0a332385a92a44baff36d313e27f2"/);
-  assert.match(script, /"e5ae34ee2f0b3594892a695fd733646904bbc7eb40af3b359ed91538ddcb5513"/);
 });
