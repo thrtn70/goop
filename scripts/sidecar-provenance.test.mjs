@@ -50,3 +50,18 @@ test("Ghostscript resources are replaced on every run", () => {
     /rm -rf "\$OUT_DIR\/gs-resources"\n\s+GS_SHARE="\$GS_PREFIX\/share\/ghostscript"/,
   );
 });
+
+// 2026-12-04: osxexperts.net replaced its ffmpeg 7 arm64 zips with 9.1 and
+// the pinned URLs stopped resolving, so a fresh release fetch failed. The
+// archived snapshots serve the same bytes, held by the unchanged digests.
+test("macOS ffmpeg and ffprobe come from fixed archive snapshots with the reviewed digests", () => {
+  const snapshot = (file) =>
+    new RegExp(
+      `fetch_verified "https://web\\.archive\\.org/web/[0-9]{14}id_/https://www\\.osxexperts\\.net/${file}\\.zip"`,
+    );
+  assert.match(script, snapshot("ffmpeg7arm"));
+  assert.match(script, snapshot("ffprobe7arm"));
+  assert.doesNotMatch(script, /fetch_verified "https:\/\/osxexperts\.net\//);
+  assert.match(script, /"563111a239fe70d2e5c84a5382204a7d0bf0a332385a92a44baff36d313e27f2"/);
+  assert.match(script, /"e5ae34ee2f0b3594892a695fd733646904bbc7eb40af3b359ed91538ddcb5513"/);
+});
