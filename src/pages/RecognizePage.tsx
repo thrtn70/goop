@@ -2,7 +2,7 @@ import { beginRecognizeSession, cancelRecognizeSubmission, clearRecognizeSession
 import { useWorkspaceOperation } from "@/store/workspaceOperations";
 import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useNavigate } from "react-router-dom";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -23,8 +23,37 @@ import type { ImageOcrOutput } from "@/types";
 // hint; an off-by-a-little mismatch just hides the hint, never breaks.
 const PREVIEW_CHAR_CAP = 100_000;
 
+// Only Windows paths use a backslash as a separator; on macOS it can be part
+// of a file name.
 function basename(p: string): string {
-  return p.replace(/\\/g, "/").split("/").pop() ?? p;
+  const windows = /^[A-Za-z]:[\\/]|^\\\\/.test(p);
+  return (windows ? p.replace(/\\/g, "/") : p).split("/").pop() || p;
+}
+
+const MAX_LISTED_NAMES = 10;
+// handoff_resolve checks at most this many paths per call.
+const CHECK_BATCH = 200;
+
+interface DropNote {
+  /** Distinct per drop, so a repeated note is announced again. */
+  readonly seq: number;
+  readonly title: string;
+  readonly detail?: string;
+  readonly names: readonly string[];
+}
+
+/**
+ * Which of these paths are regular files now (a folder named like a PDF is
+ * not), checked in batches. Rejects if any batch can't be checked.
+ */
+async function regularFiles(paths: readonly string[]): Promise<string[]> {
+  const files: string[] = [];
+  for (let at = 0; at < paths.length; at += CHECK_BATCH) {
+    const batch = paths.slice(at, at + CHECK_BATCH);
+    const resolved = await api.handoff.resolve(batch.map((output_path) => ({ output_path })));
+    files.push(...batch.filter((_, i) => (resolved[i]?.paths.length ?? 0) > 0));
+  }
+  return files;
 }
 
 /**
@@ -92,12 +121,50 @@ function RecognizePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const addFromPaths = useCallback((paths: string[]) => {
-    const first = paths.find(isRecognizable);
-    if (!first) return;
-    setInput(first);
+  // Recognize reads one file at a time. A drop of several usable files is
+  // refused rather than silently using the first; unusable files are named on
+  // the page. Only the newest drop or pick may change the source.
+  const [dropNote, setNote] = useState<DropNote | null>(null);
+  const noteSeq = useRef(0);
+  const setDropNote = useCallback((note: Omit<DropNote, "seq"> | null) => {
+    setNote(note ? { ...note, seq: ++noteSeq.current } : null);
+  }, []);
+  // Bumped by each drop, pick and Remove: only the newest may change the source.
+  const latestAdd = useRef(0);
+  useEffect(() => () => { latestAdd.current++; }, []);
+  const addFromPaths = useCallback(async (paths: string[]) => {
+    const request = ++latestAdd.current;
+    const candidates = paths.filter(isRecognizable);
+    let usable: string[];
+    try {
+      usable = await regularFiles(candidates);
+    } catch (e) {
+      if (request !== latestAdd.current) return;
+      setDropNote({ title: "Couldn't check the dropped files", detail: formatError(e), names: [] });
+      return;
+    }
+    if (request !== latestAdd.current) return;
+    const skipped = paths.filter((path) => !usable.includes(path)).map(basename);
+    if (usable.length > 1) {
+      setDropNote({
+        title: "Choose one PDF or image",
+        detail: `Recognize reads one file at a time; ${usable.length} were dropped.`,
+        names: [],
+      });
+      return;
+    }
+    if (usable.length === 0) {
+      setDropNote(skipped.length > 0 ? { title: "Choose a PDF or image", detail: "Recognize can't read:", names: skipped } : null);
+      return;
+    }
+    setInput(usable[0]);
     clearRecognizeSession();
-  }, [setInput]);
+    setDropNote(
+      skipped.length > 0
+        ? { title: `Skipped ${skipped.length} ${skipped.length === 1 ? "file" : "files"} Recognize can't read`, names: skipped }
+        : null,
+    );
+  }, [setInput, setDropNote]);
 
   const handleBrowse = useCallback(async () => {
     try {
@@ -107,7 +174,7 @@ function RecognizePage() {
         filters: [{ name: "Documents & images", extensions: RECOGNIZE_EXTENSIONS }],
       });
       if (!picked) return;
-      addFromPaths([picked as string]);
+      void addFromPaths([picked as string]);
     } catch (e) {
       enqueueToast({
         variant: "error",
@@ -160,7 +227,7 @@ function RecognizePage() {
         </p>
       </div>
 
-      <DropZone onFiles={addFromPaths}>
+      <DropZone onFiles={(paths) => void addFromPaths(paths)}>
         <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
           <p className="text-sm text-fg-secondary">
             {input ? "Drop another file to replace, or" : "Drop a PDF or image here, or"}
@@ -176,6 +243,26 @@ function RecognizePage() {
         </div>
       </DropZone>
 
+      {/* Always mounted so VoiceOver hears each new note. */}
+      <div role="status" aria-label="Dropped files" className="text-xs text-fg-secondary">
+        {dropNote && (
+          <div key={dropNote.seq} className="mt-1 flex flex-col gap-1">
+            <p className="font-medium text-fg">{dropNote.title}</p>
+            {dropNote.detail && <p>{dropNote.detail}</p>}
+            {dropNote.names.length > 0 && (
+              <ul className="flex flex-col gap-0.5">
+                {dropNote.names.slice(0, MAX_LISTED_NAMES).map((name, i) => (
+                  <li key={`${i}:${name}`} className="break-all">{name}</li>
+                ))}
+                {dropNote.names.length > MAX_LISTED_NAMES && (
+                  <li>and {dropNote.names.length - MAX_LISTED_NAMES} more</li>
+                )}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+
       {input && (
         <div className="flex items-center gap-2 rounded-md border border-subtle bg-surface-1 px-3 py-2 text-sm">
           <span className="flex-1 truncate text-fg" title={input}>
@@ -184,7 +271,9 @@ function RecognizePage() {
           <button
             type="button"
             onClick={() => {
+              latestAdd.current++;
               setInput(null);
+              setDropNote(null);
               clearRecognizeSession();
             }}
             className="btn-press rounded p-1 text-xs text-fg-muted hover:bg-surface-3 hover:text-error"

@@ -17,7 +17,7 @@ vi.mock("@/features/presets/PresetChips", () => ({ default: () => null }));
 vi.mock("@/features/presets/PresetSaveDialog", () => ({ default: () => null }));
 vi.mock("@/ipc/commands", async (original) => {
  const real = await original<typeof import("@/ipc/commands")>();
- return {...real, api: {...real.api, sidecar: {...real.api.sidecar, tessdataInstalled: vi.fn().mockResolvedValue([{code: "eng"}])}, image: {...real.api.image, run: mocks.image}, metadata: {...real.api.metadata, run: mocks.metadata, read: vi.fn(async (paths: string[]) => paths.map(path => ({path, domain: "audio", audio: {title: "Original"}, cover_art: null, raw: []})))}, pdf: {...real.api.pdf, run: mocks.pdf, probe: vi.fn().mockResolvedValue({pages: 3})}}};
+ return {...real, api: {...real.api, sidecar: {...real.api.sidecar, tessdataInstalled: vi.fn().mockResolvedValue([{code: "eng"}])}, image: {...real.api.image, run: mocks.image}, metadata: {...real.api.metadata, run: mocks.metadata, read: vi.fn(async (paths: string[]) => paths.map(path => ({path, domain: "audio", audio: {title: "Original"}, cover_art: null, raw: []})))}, pdf: {...real.api.pdf, run: mocks.pdf, probe: vi.fn().mockResolvedValue({pages: 3})}, handoff: {...real.api.handoff, resolve: vi.fn(async (sources: {output_path: string}[]) => sources.map(({output_path}) => ({paths: [output_path], missing: 0})))}}};
 });
 function deferred() { let resolve!: (value: string) => void; const promise = new Promise<string>(done => {resolve = done;}); return {promise, resolve}; }
 const page = (tool: "image" | "metadata" | "convert" | "compress") => <MemoryRouter>{tool === "image" ? <ImagePage /> : tool === "metadata" ? <MetadataPage /> : tool === "convert" ? <ConvertPage /> : <CompressPage />}</MemoryRouter>;
