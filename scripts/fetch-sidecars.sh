@@ -190,15 +190,17 @@ case "$TARGET" in
     # default getrelease URL served x86_64 binaries which ran under Rosetta
     # and triggered Apple's Intel-deprecation warning. osxexperts.net
     # explicitly publishes arm64 (Apple Silicon) static builds; verified via
-    # `lipo -archs` before switching.
-    fetch_verified "https://osxexperts.net/ffmpeg7arm.zip" \
+    # `lipo -archs` before switching. On 2026-12-04 osxexperts.net replaced
+    # its ffmpeg 7 zips with 9.1 and these names stopped resolving, so they
+    # come from fixed archive snapshots; the digests below are unchanged.
+    fetch_verified "https://web.archive.org/web/20260527053502id_/https://www.osxexperts.net/ffmpeg7arm.zip" \
       "563111a239fe70d2e5c84a5382204a7d0bf0a332385a92a44baff36d313e27f2" \
       /tmp/ffmpeg7arm.zip
     unzip -o /tmp/ffmpeg7arm.zip -d /tmp/ffmpeg7arm/
     mv /tmp/ffmpeg7arm/ffmpeg "$OUT_DIR/ffmpeg-$TARGET"
     chmod +x "$OUT_DIR/ffmpeg-$TARGET"
     rm -rf /tmp/ffmpeg7arm.zip /tmp/ffmpeg7arm/
-    fetch_verified "https://osxexperts.net/ffprobe7arm.zip" \
+    fetch_verified "https://web.archive.org/web/20240417234054id_/https://www.osxexperts.net/ffprobe7arm.zip" \
       "e5ae34ee2f0b3594892a695fd733646904bbc7eb40af3b359ed91538ddcb5513" \
       /tmp/ffprobe7arm.zip
     unzip -o /tmp/ffprobe7arm.zip -d /tmp/ffprobe7arm/
