@@ -1,8 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import ImagePage from "@/pages/ImagePage";
-import { resetWorkspaceDrafts } from "@/store/workspaceDrafts";
+import { resetWorkspaceDrafts, useWorkspaceDraftEntries } from "@/store/workspaceDrafts";
 
 const mocks = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn(), image: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open, save: mocks.save }));
@@ -85,6 +85,76 @@ it("still clears every draft for an image the user removes", async () => {
   expect(pressed("90° CW")).toBe("true");
   chooseOperation("Resize");
   expect(width()).not.toBe("987");
+});
+
+it("finishing Recompress on one image keeps the Recompress draft of a larger set that includes it", async () => {
+  page();
+  await add("/a.jpg", "/b.jpg");
+  fireEvent.change(screen.getByRole("slider"), { target: { value: "40" } });
+  await add("/c.jpg");
+  mocks.open.mockResolvedValueOnce("/output");
+  fireEvent.click(screen.getByRole("button", { name: "Recompress 3 images" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Remove a.jpg" })).toBeNull());
+
+  await add("/a.jpg");
+  mocks.open.mockResolvedValueOnce("/output");
+  fireEvent.click(screen.getByRole("button", { name: "Recompress 1 image" }));
+  await waitFor(() => expect(mocks.image).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Remove a.jpg" })).toBeNull());
+
+  await add("/a.jpg", "/b.jpg");
+  expect(quality()).toBe("40");
+});
+
+it("drops untouched defaults of other operations for a finished image, keeping edited ones", async () => {
+  const entries = renderHook(() => useWorkspaceDraftEntries());
+  page();
+  await add("/a.jpg");
+  chooseOperation("Resize");
+  fireEvent.change(screen.getByLabelText(/Width/), { target: { value: "987" } });
+  chooseOperation("Watermark");
+  chooseOperation("App icon");
+  chooseOperation("Rotate");
+  fireEvent.click(screen.getByRole("button", { name: "Rotate image" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Remove a.jpg" })).toBeNull());
+
+  const kept = Object.keys(entries.result.current).filter(key => (JSON.parse(key) as string[]).includes("/a.jpg"));
+  expect(kept).toEqual([JSON.stringify(["image", "source", "/a.jpg", "ImageResizeFlow.width"])]);
+  await add("/a.jpg");
+  chooseOperation("Resize");
+  expect(width()).toBe("987");
+});
+
+it("saves the emptied list once a finished image's untouched defaults no longer fill draft storage", async () => {
+  const v2Key = "goop.workspace-drafts.v2";
+  const saved = Object.fromEntries(Array.from({ length: 495 }, (_, i) => [JSON.stringify(["image", "source", `/${i}.png`, "ImageRotateFlow.degrees"]), { value: "cw180" }]));
+  const values = new Map([[v2Key, JSON.stringify({ version: 2, entries: saved })]]);
+  vi.stubGlobal("localStorage", {
+    getItem: (storageKey: string) => values.get(storageKey) ?? null,
+    setItem: (storageKey: string, value: string) => { values.set(storageKey, value); },
+    removeItem: (storageKey: string) => { values.delete(storageKey); },
+  });
+  vi.resetModules();
+  try {
+    const drafts = await import("@/store/workspaceDrafts");
+    const { default: FreshImagePage } = await import("@/pages/ImagePage");
+    const persistence = renderHook(() => drafts.useDraftPersistence());
+    render(<MemoryRouter><FreshImagePage /></MemoryRouter>);
+    await add("/a.jpg");
+    chooseOperation("Resize");
+    chooseOperation("Rotate");
+    expect(persistence.result.current.kind).toBe("full");
+    fireEvent.click(screen.getByRole("button", { name: "Rotate image" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove a.jpg" })).toBeNull());
+
+    expect(persistence.result.current.kind).toBe("ok");
+    const stored = (JSON.parse(values.get(v2Key) ?? "{}") as { entries: Record<string, { value: unknown }> }).entries;
+    expect(stored[JSON.stringify(["image", "ImagePage.files"])]).toEqual({ value: [] });
+    expect(Object.keys(stored).filter(key => key.includes("/a.jpg"))).toEqual([]);
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("an older Rotate completion keeps a newer Rotate edit and the image", async () => {

@@ -380,6 +380,10 @@ function ownMediaDraft<T>(slot: string, value: T): T {
 const withSessionKey = (session: ReadonlySet<string>, key: string): ReadonlySet<string> =>
   session.has(key) ? session : new Set([...session, key]);
 
+// Entries this launch created from a form's default. An edit or a saved copy
+// always replaces the entry object, so membership means nobody chose the value.
+const untouchedSeeds = new WeakSet<DraftEntry>();
+
 export function useWorkspaceDraftState<T>(slot: string, initial: T | (() => T)): [T, Dispatch<SetStateAction<T>>] {
   const { tool, path, sources } = useContext(ScopeContext);
   const key = JSON.stringify([tool, ...path, slot]);
@@ -394,7 +398,9 @@ export function useWorkspaceDraftState<T>(slot: string, initial: T | (() => T)):
     useDraftStore.setState(s => {
       const session = withSessionKey(s.session, key);
       if (s.entries[key]) return session === s.session ? s : { session };
-      return { entries: { ...s.entries, [key]: { value: seed } }, session };
+      const seeded: DraftEntry = { value: seed };
+      untouchedSeeds.add(seeded);
+      return { entries: { ...s.entries, [key]: seeded }, session };
     });
   }, [key, seed]);
   const setValue = useCallback<Dispatch<SetStateAction<T>>>((next) => {
@@ -455,20 +461,36 @@ export function resetWorkspaceDrafts() {
     ...(state.protection === null ? {} : { persistence: WRITE_FAILED, protection: state.protection }) }));
 }
 
-/** A finished source leaves the workspace: its runtime outcomes retire, but every draft stays. */
+const scopeHasSource = (parts: readonly string[], tool: WorkspaceTool, source: string) =>
+  parts[0] === tool && parts.slice(1, -1).includes(source);
+
+/**
+ * A finished source leaves the workspace: its runtime outcomes retire and the
+ * untouched defaults of its forms, including source-set batch scopes, go.
+ * Edited and saved drafts stay.
+ */
 export function retireWorkspaceSource(tool: WorkspaceTool, source: string) {
   notifyRetirement({ tool, source });
   const sourceKey = JSON.stringify(["source", tool, source]);
-  useDraftStore.setState(state => ({scopeEpochs: {...state.scopeEpochs, [sourceKey]: (state.scopeEpochs[sourceKey] ?? 0) + 1}}));
+  useDraftStore.setState(state => {
+    const scopeEpochs = {...state.scopeEpochs, [sourceKey]: (state.scopeEpochs[sourceKey] ?? 0) + 1};
+    const dropped = Object.keys(state.entries).filter(key => untouchedSeeds.has(state.entries[key]) && scopeHasSource(JSON.parse(key) as string[], tool, source));
+    if (dropped.length === 0) return { scopeEpochs };
+    const entries = { ...state.entries };
+    const epochs = { ...state.epochs };
+    for (const key of dropped) { delete entries[key]; epochs[key] = (epochs[key] ?? 0) + 1; }
+    return { scopeEpochs, entries, epochs };
+  });
 }
 
 /** Explicit source removal retires its forms, including source-set batch scopes. */
 export function forgetWorkspaceSource(tool: WorkspaceTool, source: string) {
-  retireWorkspaceSource(tool, source);
+  // Read first: retiring drops untouched defaults, whose scopes still need clearing.
   const keys = Object.keys(useDraftStore.getState().entries);
+  retireWorkspaceSource(tool, source);
   for (const key of keys) {
     const parts = JSON.parse(key) as string[];
-    if (parts[0] === tool && parts.slice(1, -1).includes(source)) {
+    if (scopeHasSource(parts, tool, source)) {
       clearWorkspaceDrafts(tool, parts.slice(1, -1));
     }
   }
