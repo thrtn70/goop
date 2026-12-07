@@ -212,4 +212,4 @@ function ImageResizeFlow({ file, onDone }: ImageResizeFlowProps) {
   );
 }
 
-export default withWorkspaceDrafts(ImageResizeFlow, undefined, props => ["source", props.file]);
+export default withWorkspaceDrafts(ImageResizeFlow, undefined, props => ["source", props.file], ["ImageResizeFlow."]);

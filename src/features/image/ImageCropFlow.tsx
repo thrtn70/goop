@@ -89,4 +89,4 @@ function ImageCropFlow({ file, onDone }: ImageCropFlowProps) {
   );
 }
 
-export default withWorkspaceDrafts(ImageCropFlow, undefined, props => ["source", props.file]);
+export default withWorkspaceDrafts(ImageCropFlow, undefined, props => ["source", props.file], ["ImageCropFlow.", "CropEditor."]);

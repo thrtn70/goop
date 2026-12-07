@@ -81,6 +81,52 @@ it("preserves completion authority across route unmount and sibling clearing", (
   expect(parentDone).toHaveBeenCalledTimes(1);
 });
 
+it("finishing work clears only its own slots in a shared source scope, once", () => {
+  const parentDone = vi.fn();
+  let complete: () => void = () => {};
+  function Rotate({ onDone }: { onDone: () => void }) {
+    const [value, setValue] = useWorkspaceDraftState("test.rotate.degrees", "cw90");
+    complete = onDone;
+    return <input aria-label="rotate" value={value} onChange={event => setValue(event.target.value)} />;
+  }
+  function Resize() {
+    const [value, setValue] = useWorkspaceDraftState("test.resize.width", "1024");
+    return <input aria-label="resize" value={value} onChange={event => setValue(event.target.value)} />;
+  }
+  const ScopedRotate = withWorkspaceDrafts(Rotate, "image", () => ["source", "/a.png"], ["test.rotate."]);
+  const ScopedResize = withWorkspaceDrafts(Resize, "image", () => ["source", "/a.png"]);
+  render(<><ScopedResize /><ScopedRotate onDone={parentDone} /></>);
+  const input = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+  fireEvent.change(input("resize"), { target: { value: "987" } });
+  fireEvent.change(input("rotate"), { target: { value: "cw180" } });
+
+  const finished = complete;
+  act(() => finished());
+  expect(parentDone).toHaveBeenCalledTimes(1);
+  expect(input("rotate").value).toBe("cw90");
+  expect(input("resize").value).toBe("987");
+  act(() => finished());
+  expect(parentDone).toHaveBeenCalledTimes(1);
+  fireEvent.change(input("resize"), { target: { value: "640" } });
+  expect(input("resize").value).toBe("640");
+});
+
+it("retiring a finished source keeps its drafts but retires its runtime lifetime", async () => {
+  const { getWorkspaceScopeLifetime, retireWorkspaceSource, useWorkspaceDraftEntries } = await import("../workspaceDrafts");
+  const draft = renderHook(() => useWorkspaceDraftState("test.rotate.degrees", "cw90"), { wrapper: ({ children }: { children: ReactNode }) => createElement(WorkspaceDraftProvider, { tool: "image", scope: ["source", "/a.png"], sourcePaths: ["/a.png"] }, children) });
+  act(() => draft.result.current[1]("cw180"));
+  const scope = { tool: "image" as const, path: ["source", "/a.png"], sources: ["/a.png"] };
+  const before = getWorkspaceScopeLifetime(scope);
+  const entries = renderHook(() => useWorkspaceDraftEntries());
+
+  act(() => retireWorkspaceSource("image", "/a.png"));
+  expect(getWorkspaceScopeLifetime(scope)).not.toBe(before);
+  expect(draft.result.current[0]).toBe("cw180");
+  expect(entries.result.current[JSON.stringify(["image", "source", "/a.png", "test.rotate.degrees"])]).toEqual({ value: "cw180" });
+  act(() => draft.result.current[1]("cw270"));
+  expect(draft.result.current[0]).toBe("cw270");
+});
+
 it("owns nested video draft settings independently of caller objects", () => {
   const value = {kind:"encode" as const,codec:"h264" as const,processor:"software" as const,speed:"medium" as const,rate_control:{kind:"constant_quality" as const,crf:23},resize:{kind:"fit_within" as const,width:1920,height:1080},frame_rate:{kind:"constant" as const,numerator:24000,denominator:1001}};
   const saved = renderHook(() => useWorkspaceDraftState("VideoOptionsPanel.savedSoftware",value),{wrapper:scope("convert","video")});

@@ -1,4 +1,4 @@
-import { forgetWorkspaceSource, retireWorkspaceCompletion } from "@/store/workspaceDrafts";
+import { forgetWorkspaceSource, retireWorkspaceCompletion, retireWorkspaceSource } from "@/store/workspaceDrafts";
 import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
 import { useCallback, useEffect } from "react";
@@ -108,7 +108,7 @@ function ImagePage() {
   }, [setFiles]);
 
   const handleDone = useCallback(() => {
-    files.forEach(path => forgetWorkspaceSource("image", path));
+    files.forEach(path => retireWorkspaceSource("image", path));
     setFiles(current => current.filter(path => !files.includes(path)));
   }, [files, setFiles]);
 

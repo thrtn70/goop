@@ -156,4 +156,4 @@ function ImageWatermarkFlow({ file, onDone }: ImageWatermarkFlowProps) {
   );
 }
 
-export default withWorkspaceDrafts(ImageWatermarkFlow, undefined, props => ["source", props.file]);
+export default withWorkspaceDrafts(ImageWatermarkFlow, undefined, props => ["source", props.file], ["ImageWatermarkFlow."]);
