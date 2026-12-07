@@ -60,7 +60,11 @@
       "../src/assets/fonts/figtree-OFL.txt": "licenses/fonts/figtree-OFL.txt",
       "licenses/libwebp-COPYING.txt": "licenses/libwebp-COPYING.txt",
       "licenses/lcms2-LICENSE.txt": "licenses/lcms2-LICENSE.txt",
-      "licenses/littlecms-LICENSE.txt": "licenses/littlecms-LICENSE.txt"
+      "licenses/littlecms-LICENSE.txt": "licenses/littlecms-LICENSE.txt",
+    "licenses/GPL-2.0.txt": "licenses/GPL-2.0.txt",
+    "licenses/AGPL-3.0.txt": "licenses/AGPL-3.0.txt",
+    "licenses/Apache-2.0.txt": "licenses/Apache-2.0.txt",
+    "licenses/SIDECAR-SOURCES.txt": "licenses/SIDECAR-SOURCES.txt"
     },
     "macOS": {
       "minimumSystemVersion": "15.0",

@@ -437,7 +437,7 @@ test("the signed in-bundle yt-dlp must clear the floors before assets are staged
 
 test("both quality gates run the yt-dlp runtime checker and pin tests", () => {
   const prePush = readFileSync(new URL("./pre-push.sh", import.meta.url), "utf8");
-  for (const suite of ["check-yt-dlp-runtime", "sidecar-provenance"]) {
+  for (const suite of ["check-yt-dlp-runtime", "sidecar-provenance", "sidecar-licences"]) {
     assert.match(prePush, new RegExp(`node --test scripts/${suite}\\.test\\.mjs`));
     assert.match(auditJob("web"), new RegExp(`^ {6}- run: node --test scripts/${suite}\\.test\\.mjs$`, "m"));
   }

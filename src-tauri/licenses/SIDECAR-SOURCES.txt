@@ -1,0 +1,49 @@
+Goop sidecar programs: licenses and source code
+
+Goop is MIT-licensed. It also ships the separate programs below, which Goop
+starts as child processes. Each keeps its own license. The license texts are
+in this folder: GPL-2.0.txt, AGPL-3.0.txt and Apache-2.0.txt.
+
+FFmpeg and ffprobe 7.0 (macOS, Apple Silicon)
+  License: GPL-2.0-or-later. These are static builds published by
+  osxexperts.net, configured with --enable-gpl and linked with libx264 and
+  libx265, among other libraries. Goop does not modify them.
+  Build configuration: --enable-gpl --enable-libvmaf --enable-libopenjpeg
+  --enable-libopus --enable-libmp3lame --enable-libx264 --enable-libx265
+  --enable-libvpx --enable-libwebp --enable-libass --enable-libfreetype
+  --enable-fontconfig --enable-libtheora --enable-libvorbis --enable-libsnappy
+  --enable-libaom --enable-libvidstab --enable-libzimg --enable-libsvtav1
+  --enable-libharfbuzz --enable-libkvazaar --enable-ffplay --enable-postproc
+  --enable-neon --enable-runtime-cpudetect
+  Source: https://ffmpeg.org/releases/ffmpeg-7.0.tar.xz
+
+gallery-dl 1.32.19
+  License: GPL-2.0. Goop builds the macOS program from the released source
+  with PyInstaller, using scripts/build-gallery-dl-macos.sh in Goop's
+  repository.
+  Source: https://files.pythonhosted.org/packages/1a/71/f233d60f40e37381f33590907f0884da453e46963112fb22f352dc1def26/gallery_dl-1.32.19.tar.gz
+
+Ghostscript 10.08.0
+  License: AGPL-3.0. Homebrew's ghostscript build, with its Resource, lib and
+  iccprofiles folders.
+  Source: https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs10080/ghostpdl-10.08.0.tar.xz
+  Build recipe: https://github.com/Homebrew/homebrew-core (Formula/g/ghostscript.rb)
+
+MuPDF mutool 1.28.7
+  License: AGPL-3.0. Homebrew's mupdf-tools build.
+  Source: https://mupdf.com/downloads/archive/mupdf-1.28.7-source.tar.gz
+  Build recipe: https://github.com/Homebrew/homebrew-core (Formula/m/mupdf-tools.rb)
+
+Tesseract 5.5.5
+  License: Apache-2.0. Built from source by scripts/build-tesseract-macos.sh
+  in Goop's repository.
+  Source: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.5.tar.gz
+
+yt-dlp is released under the Unlicense and needs no notice.
+
+Written offer
+  For at least three years after the last Goop release that includes any of
+  the GPL or AGPL programs above, Goop's maintainer will provide the complete
+  corresponding source code for that program, on request, for no more than
+  the cost of physically performing the distribution. To ask, open an issue
+  labelled "licensing" at https://github.com/thrtn70/goop/issues.
