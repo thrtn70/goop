@@ -41,7 +41,6 @@ function release(tag: string, extra: Partial<Release> = {}): Release {
 }
 
 const v036 = release("v0.3.6");
-const v037 = release("v0.3.7");
 const v038 = release("v0.3.8");
 const v039 = release("v0.3.9");
 const v0310 = release("v0.3.10");
