@@ -435,6 +435,11 @@ test("the signed in-bundle yt-dlp must clear the floors before assets are staged
   );
 });
 
+test("the signed app must carry the exact license texts before assets are staged", () => {
+  const verify = namedStep(job("build"), "Verify signed sidecars run (macOS)");
+  assert.match(verify, /^ {10}node scripts\/check-bundled-licences\.mjs --app "\$APP"$/m);
+});
+
 test("both quality gates run the yt-dlp runtime checker and pin tests", () => {
   const prePush = readFileSync(new URL("./pre-push.sh", import.meta.url), "utf8");
   for (const suite of ["check-yt-dlp-runtime", "sidecar-provenance", "sidecar-licences"]) {

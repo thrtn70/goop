@@ -2,7 +2,7 @@ Goop sidecar programs: licenses and source code
 
 Goop is MIT-licensed. It also ships the separate programs below, which Goop
 starts as child processes. Each keeps its own license. The license texts are
-in this folder: GPL-2.0.txt, AGPL-3.0.txt and Apache-2.0.txt.
+in this folder: GPL-2.0.txt, GPL-3.0.txt, AGPL-3.0.txt and Apache-2.0.txt.
 
 FFmpeg and ffprobe 7.0 (macOS, Apple Silicon)
   License: GPL-2.0-or-later. These are static builds published by
@@ -16,6 +16,11 @@ FFmpeg and ffprobe 7.0 (macOS, Apple Silicon)
   --enable-libharfbuzz --enable-libkvazaar --enable-ffplay --enable-postproc
   --enable-neon --enable-runtime-cpudetect
   Source: https://ffmpeg.org/releases/ffmpeg-7.0.tar.xz
+  Shipped archives (SHA-256):
+    https://web.archive.org/web/20260527053502id_/https://www.osxexperts.net/ffmpeg7arm.zip
+    563111a239fe70d2e5c84a5382204a7d0bf0a332385a92a44baff36d313e27f2
+    https://web.archive.org/web/20240417234054id_/https://www.osxexperts.net/ffprobe7arm.zip
+    e5ae34ee2f0b3594892a695fd733646904bbc7eb40af3b359ed91538ddcb5513
 
 gallery-dl 1.32.19
   License: GPL-2.0. Goop builds the macOS program from the released source
@@ -39,11 +44,19 @@ Tesseract 5.5.5
   in Goop's repository.
   Source: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.5.tar.gz
 
-yt-dlp is released under the Unlicense and needs no notice.
+yt-dlp 2026.10.26 (macOS standalone build, yt-dlp_macos)
+  License: GPL-3.0-or-later. yt-dlp's own code is released under the
+  Unlicense, but the PyInstaller-bundled executable Goop ships includes
+  GPL-3.0-or-later code, so the combined program is GPL-3.0-or-later.
+  Goop does not modify it. The licenses of the components it bundles are in
+  yt-dlp-THIRD_PARTY_LICENSES.txt in this folder.
+  Source: https://github.com/yt-dlp/yt-dlp/archive/refs/tags/2026.10.26.tar.gz
 
 Written offer
   For at least three years after the last Goop release that includes any of
   the GPL or AGPL programs above, Goop's maintainer will provide the complete
   corresponding source code for that program, on request, for no more than
-  the cost of physically performing the distribution. To ask, open an issue
-  labelled "licensing" at https://github.com/thrtn70/goop/issues.
+  the cost of physically performing the distribution. Anyone may ask: open
+  an issue titled "Source code request" at
+  https://github.com/thrtn70/goop/issues/new and name the program and the
+  Goop version.

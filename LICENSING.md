@@ -2,7 +2,7 @@
 
 Goop is MIT-licensed. Goop-authored Rust, React, Tauri, and shared source ships under MIT. Bundled third-party libraries, assets, and notices retain the licenses identified below.
 
-The installed app carries the GPL-2.0, AGPL-3.0 and Apache-2.0 license texts and `licenses/SIDECAR-SOURCES.txt`, which names each sidecar's version, license and source, and gives the written offer for GPL and AGPL source.
+The installed app carries the GPL-2.0, GPL-3.0, AGPL-3.0 and Apache-2.0 license texts, yt-dlp's `licenses/yt-dlp-THIRD_PARTY_LICENSES.txt`, and `licenses/SIDECAR-SOURCES.txt`, which names each sidecar's version, license and source, and gives the written offer for GPL and AGPL source.
 
 Goop bundles several third-party binaries as **sidecars** — separate executables that goop spawns as child processes via `Command::spawn`. Sidecars carry their own licenses; their license terms cover their own binaries, not goop's source or goop's compiled binary. The licensing wall between goop and a sidecar is the `Command::spawn` boundary.
 
@@ -11,7 +11,7 @@ Goop bundles several third-party binaries as **sidecars** — separate executabl
 | Sidecar | License | Path |
 |---|---|---|
 | FFmpeg + ffprobe | GPL-2.0-or-later (macOS build uses `--enable-gpl`, libx264 and libx265) | `src-tauri/bin/ffmpeg-<triple>[.exe]` |
-| yt-dlp | Unlicense | `src-tauri/bin/yt-dlp-<triple>[.exe]` |
+| yt-dlp | GPL-3.0-or-later (yt-dlp's own code is Unlicense; the PyInstaller-bundled `yt-dlp_macos` executable Goop ships includes GPL-3.0-or-later code) | `src-tauri/bin/yt-dlp-<triple>[.exe]` |
 | gallery-dl | GPL-2.0 | `src-tauri/bin/gallery-dl-<triple>[.exe]` |
 | Ghostscript (Artifex) | AGPL-3.0 | `src-tauri/bin/gs-<triple>[.exe]` |
 | mutool (Artifex MuPDF) | AGPL-3.0 | `src-tauri/bin/mutool-<triple>[.exe]` |
