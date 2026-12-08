@@ -125,7 +125,7 @@ it("drops untouched defaults of other operations for a finished image, keeping e
   expect(width()).toBe("987");
 });
 
-it("saves the emptied list once a finished image's untouched defaults no longer fill draft storage", async () => {
+it("never saves untouched defaults, so they cannot fill draft storage, and saves the emptied list after finishing", async () => {
   const v2Key = "goop.workspace-drafts.v2";
   const saved = Object.fromEntries(Array.from({ length: 495 }, (_, i) => [JSON.stringify(["image", "source", `/${i}.png`, "ImageRotateFlow.degrees"]), { value: "cw180" }]));
   const values = new Map([[v2Key, JSON.stringify({ version: 2, entries: saved })]]);
@@ -143,7 +143,7 @@ it("saves the emptied list once a finished image's untouched defaults no longer 
     await add("/a.jpg");
     chooseOperation("Resize");
     chooseOperation("Rotate");
-    expect(persistence.result.current.kind).toBe("full");
+    expect(persistence.result.current.kind).toBe("ok");
     fireEvent.click(screen.getByRole("button", { name: "Rotate image" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Remove a.jpg" })).toBeNull());
 
@@ -171,4 +171,94 @@ it("an older Rotate completion keeps a newer Rotate edit and the image", async (
   await act(async () => request.resolve("job"));
   expect(pressed("90° CCW")).toBe("true");
   expect(screen.getByRole("button", { name: "Remove a.jpg" })).toBeTruthy();
+});
+
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...await original<typeof import("@tauri-apps/api/core")>(),
+  convertFileSrc: (path: string) => `asset://${path}`,
+}));
+
+it("an untouched Crop preview saves nothing for the image, so finishing Rotate leaves no draft for it", async () => {
+  const v2Key = "goop.workspace-drafts.v2";
+  const saved = Object.fromEntries(Array.from({ length: 498 }, (_, i) => [JSON.stringify(["image", "source", `/${i}.png`, "ImageRotateFlow.degrees"]), { value: "cw180" }]));
+  const values = new Map([[v2Key, JSON.stringify({ version: 2, entries: saved })]]);
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  });
+  const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 800, 600));
+  vi.resetModules();
+  try {
+    const drafts = await import("@/store/workspaceDrafts");
+    const { default: FreshImagePage } = await import("@/pages/ImagePage");
+    const persistence = renderHook(() => drafts.useDraftPersistence());
+    const entries = renderHook(() => drafts.useWorkspaceDraftEntries());
+    const rendered = render(<MemoryRouter><FreshImagePage /></MemoryRouter>);
+    await add("/a.jpg");
+    chooseOperation("Crop");
+    const preview = rendered.container.querySelector("img");
+    expect(preview).not.toBeNull();
+    Object.defineProperties(preview!, {
+      naturalWidth: { value: 800 }, naturalHeight: { value: 600 },
+      offsetWidth: { value: 800 }, offsetHeight: { value: 600 },
+    });
+    fireEvent.load(preview!);
+    expect(await screen.findByRole("button", { name: /Crop to/ })).toHaveProperty("disabled", false);
+    const editedForA = () => Object.keys(entries.result.current).filter(key => key.includes("/a.jpg") && !key.includes("ImageCropFlow.error"));
+    expect(Object.keys(entries.result.current).filter(key => key.includes("ImageCropFlow.rect"))).toEqual([]);
+
+    chooseOperation("Rotate");
+    expect(persistence.result.current.kind).toBe("ok");
+    fireEvent.click(screen.getByRole("button", { name: "Rotate image" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove a.jpg" })).toBeNull());
+
+    expect(persistence.result.current.kind).toBe("ok");
+    expect(editedForA()).toEqual([]);
+    const stored = (JSON.parse(values.get(v2Key) ?? "{}") as { entries: Record<string, { value: unknown }> }).entries;
+    expect(stored[JSON.stringify(["image", "ImagePage.files"])]).toEqual({ value: [] });
+    expect(Object.keys(stored).filter(key => key.includes("/a.jpg"))).toEqual([]);
+  } finally {
+    bounds.mockRestore();
+    cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("after a restart, finishing Rotate leaves no untouched form for the image but keeps a Resize edit, even one back to the default", async () => {
+  const v2Key = "goop.workspace-drafts.v2";
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  });
+  const savedForA = () => Object.keys((JSON.parse(values.get(v2Key)!) as { entries: Record<string, unknown> }).entries).filter(key => key.includes("/a.jpg"));
+  const widthKey = JSON.stringify(["image", "source", "/a.jpg", "ImageResizeFlow.width"]);
+  try {
+    vi.resetModules();
+    const { default: First } = await import("@/pages/ImagePage");
+    const first = render(<MemoryRouter><First /></MemoryRouter>);
+    await add("/a.jpg");
+    chooseOperation("Watermark");
+    chooseOperation("Resize");
+    const original = width();
+    expect(original).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Width/), { target: { value: "987" } });
+    fireEvent.change(screen.getByLabelText(/Width/), { target: { value: original } });
+    first.unmount();
+    expect(savedForA()).toEqual([widthKey]);
+
+    vi.resetModules();
+    const { default: Second } = await import("@/pages/ImagePage");
+    render(<MemoryRouter><Second /></MemoryRouter>);
+    await screen.findByRole("button", { name: "Remove a.jpg" });
+    chooseOperation("Rotate");
+    fireEvent.click(screen.getByRole("button", { name: "Rotate image" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove a.jpg" })).toBeNull());
+    expect(savedForA()).toEqual([widthKey]);
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+  }
 });

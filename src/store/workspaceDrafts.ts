@@ -48,7 +48,18 @@ const useDraftStore = create<DraftState>(() => ({
       ? { kind: "migration", legacyRaw: initialDraftLoad.legacy_raw }
       : null,
 }));
-const saveDrafts = (entries: Record<string, DraftEntry>) => saveDraftEntriesOutcome(window.localStorage, entries);
+// Entries this launch created from a form's default. An edit or a saved copy
+// always replaces the entry object, so membership means nobody chose the value.
+const untouchedSeeds = new WeakSet<DraftEntry>();
+// An image's forms re-create untouched defaults on the next launch. Saving them
+// would keep a finished image's forms after a restart and use draft room.
+const imageSourceKey = (key: string) => {
+  const parts = JSON.parse(key) as string[];
+  return parts[0] === "image" && parts.length > 2;
+};
+const persistable = (entries: Record<string, DraftEntry>) =>
+  Object.fromEntries(Object.entries(entries).filter(([key, entry]) => !(untouchedSeeds.has(entry) && imageSourceKey(key))));
+const saveDrafts = (entries: Record<string, DraftEntry>) => saveDraftEntriesOutcome(window.localStorage, persistable(entries));
 const sameOutcome = (a: DraftSaveOutcome, b: DraftSaveOutcome) =>
   a.kind === b.kind && (a.kind !== "full" || (b.kind === "full" && a.entries === b.entries && a.bytes === b.bytes));
 // Set while Forget replaces memory, so only its own explicit save writes.
@@ -379,10 +390,6 @@ function ownMediaDraft<T>(slot: string, value: T): T {
 // Copied only when a key is new, so a keystroke in a known field costs nothing here.
 const withSessionKey = (session: ReadonlySet<string>, key: string): ReadonlySet<string> =>
   session.has(key) ? session : new Set([...session, key]);
-
-// Entries this launch created from a form's default. An edit or a saved copy
-// always replaces the entry object, so membership means nobody chose the value.
-const untouchedSeeds = new WeakSet<DraftEntry>();
 
 export function useWorkspaceDraftState<T>(slot: string, initial: T | (() => T)): [T, Dispatch<SetStateAction<T>>] {
   const { tool, path, sources } = useContext(ScopeContext);

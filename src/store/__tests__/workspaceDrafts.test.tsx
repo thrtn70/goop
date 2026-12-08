@@ -159,7 +159,7 @@ it("retiring a finished source drops only its untouched seeded drafts and retire
   expect(entries.result.current[key("source", "/a.png", "test.resize.width")]).toBeUndefined();
 });
 
-it("retiring a finished source keeps its drafts restored from saved storage, and saves once they fit", async () => {
+it("retiring a finished source keeps its drafts restored from saved storage, and its untouched defaults never fill storage", async () => {
   const v2Key = "goop.workspace-drafts.v2";
   const restoredKey = JSON.stringify(["image", "source", "/a.png", "ImageResizeFlow.width"]);
   const earlier = Object.fromEntries(Array.from({ length: 494 }, (_, i) => [JSON.stringify(["image", "source", `/${i}.png`, "ImageRotateFlow.degrees"]), { value: "cw180" }]));
@@ -181,7 +181,7 @@ it("retiring a finished source keeps its drafts restored from saved storage, and
     drafts.useWorkspaceDraftState("ImageWatermarkFlow.opacity", 50),
     drafts.useWorkspaceDraftState("ImageWatermarkFlow.text", "Goop"),
   ], { wrapper });
-  expect(persistence.result.current.kind).toBe("full");
+  expect(persistence.result.current.kind).toBe("ok");
   forms.unmount();
 
   act(() => drafts.retireWorkspaceSource("image", "/a.png"));
