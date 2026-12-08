@@ -173,4 +173,4 @@ function ImageAppIconFlow({ file, onDone }: ImageAppIconFlowProps) {
   );
 }
 
-export default withWorkspaceDrafts(ImageAppIconFlow, undefined, props => ["source", props.file]);
+export default withWorkspaceDrafts(ImageAppIconFlow, undefined, props => ["source", props.file], ["ImageAppIconFlow."]);

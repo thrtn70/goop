@@ -115,4 +115,4 @@ function ImageRotateFlow({ file, onDone }: ImageRotateFlowProps) {
   );
 }
 
-export default withWorkspaceDrafts(ImageRotateFlow, undefined, props => ["source", props.file]);
+export default withWorkspaceDrafts(ImageRotateFlow, undefined, props => ["source", props.file], ["ImageRotateFlow."]);

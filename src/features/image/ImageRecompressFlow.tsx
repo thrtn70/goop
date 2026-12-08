@@ -90,4 +90,4 @@ function ImageRecompressFlow({ files, onDone }: ImageRecompressFlowProps) {
   );
 }
 
-export default withWorkspaceDrafts(ImageRecompressFlow, undefined, props => ["ImageRecompressFlow", ...props.files.slice().sort()]);
+export default withWorkspaceDrafts(ImageRecompressFlow, undefined, props => ["ImageRecompressFlow", ...props.files.slice().sort()], ["ImageRecompressFlow."]);

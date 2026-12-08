@@ -1,7 +1,6 @@
 import { useWorkspaceOutcomeState } from "@/store/workspaceOutcomes";
 import { useWorkspaceOperation } from "@/store/workspaceOperations";
 import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
-import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
 import { save } from "@tauri-apps/plugin-dialog";
 import CropEditor, { type EditorRect } from "./CropEditor";
 import { api, imageCrop } from "@/ipc/commands";
@@ -37,7 +36,7 @@ function extOf(p: string): string {
  */
 function ImageCropFlow({ file, onDone }: ImageCropFlowProps) {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
-  const [rect, setRect] = useWorkspaceDraftState<EditorRect | null>("ImageCropFlow.rect", null);
+  const [rect, setRect] = useWorkspaceOutcomeState<EditorRect | null>("ImageCropFlow.rect", null);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("ImageCropFlow.error", null);
 
@@ -89,4 +88,4 @@ function ImageCropFlow({ file, onDone }: ImageCropFlowProps) {
   );
 }
 
-export default withWorkspaceDrafts(ImageCropFlow, undefined, props => ["source", props.file]);
+export default withWorkspaceDrafts(ImageCropFlow, undefined, props => ["source", props.file], ["ImageCropFlow.", "CropEditor."]);

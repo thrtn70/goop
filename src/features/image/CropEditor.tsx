@@ -1,6 +1,6 @@
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
 import { useCallback, useMemo } from "react";
-import Cropper, { type Area } from "react-easy-crop";
+import Cropper, { type Area, type Point } from "react-easy-crop";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { CropRect } from "@/types";
 
@@ -55,6 +55,11 @@ export default function CropEditor({ file, onChange }: CropEditorProps) {
   // reload.
   const imageSrc = useMemo(() => convertFileSrc(file), [file]);
 
+  const onCropChange = useCallback(
+    (next: Point) => setCrop(current => (current.x === next.x && current.y === next.y ? current : next)),
+    [setCrop],
+  );
+
   const onCropComplete = useCallback(
     (_croppedArea: Area, croppedAreaPixels: Area) => {
       // `Area` from react-easy-crop is in fractional pixels relative
@@ -99,7 +104,7 @@ export default function CropEditor({ file, onChange }: CropEditorProps) {
           crop={crop}
           zoom={zoom}
           aspect={aspectOf(aspect)}
-          onCropChange={setCrop}
+          onCropChange={onCropChange}
           onZoomChange={setZoom}
           onCropComplete={onCropComplete}
           showGrid
