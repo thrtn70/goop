@@ -947,6 +947,39 @@ test("every tesseract cache carries the floor and the build script, and is resto
   assert.equal(cached.length, jobs.length, "a tesseract cache outside these jobs would need the same key");
 });
 
+// scripts/build-ffmpeg-macos.sh builds ffmpeg and ffprobe inside
+// fetch-sidecars.sh. The build links only Apple's system libraries, so the
+// floor and the script, which holds every source pin, are the whole key. A
+// release restores no cache, so it builds FFmpeg from its pinned sources every
+// time.
+const ffmpegCacheKey =
+  "ffmpeg-${{ runner.os }}-macos-${{ steps.macos-floor.outputs.version }}-" +
+  "${{ hashFiles('scripts/build-ffmpeg-macos.sh') }}";
+
+test("the FFmpeg cache carries the floor and the build script, and is restored before the sidecars are fetched", () => {
+  const list = steps(auditJob("sidecar-smoke"));
+  const cacheAt = list.findIndex((step) => /^ {10}path: \.ffmpeg-deps$/m.test(step));
+  assert.notEqual(cacheAt, -1, "audit sidecar-smoke has no FFmpeg cache");
+  const cache = list[cacheAt];
+  assert.ok(cache.split("\n").includes(`          key: ${ffmpegCacheKey}`), `cache key:\n${cache}`);
+  assert.match(cache, macosStepGuard);
+  const floorAt = list.findIndex((step) => /^ {8}id: macos-floor$/m.test(step));
+  assert.ok(floorAt !== -1 && floorAt < cacheAt, "the floor must be read before the cache is restored");
+  const fetchAt = list.findIndex((step) => step.includes("      - name: Fetch sidecars\n"));
+  assert.ok(fetchAt !== -1 && cacheAt < fetchAt, "the build must be restored before fetch-sidecars.sh runs");
+  const cached = `${workflow}\n${auditWorkflow}`.match(/^ {10}path: \.ffmpeg-deps$/gm) ?? [];
+  assert.equal(cached.length, 1, "an FFmpeg cache anywhere else would need the same key, and a release must not restore one");
+});
+
+test("both quality gates run the FFmpeg build tests, and audit runs them on macOS too", () => {
+  const prePush = readFileSync(new URL("./pre-push.sh", import.meta.url), "utf8");
+  assert.match(prePush, /node --test scripts\/ffmpeg-build\.test\.mjs/);
+  assert.match(auditJob("web"), /- run: node --test scripts\/ffmpeg-build\.test\.mjs/);
+  const step = namedStep(auditJob("sidecar-smoke"), "FFmpeg build tests (macOS)");
+  assert.match(step, macosStepGuard);
+  assert.match(step, /^ {8}run: node --test scripts\/ffmpeg-build\.test\.mjs$/m);
+});
+
 test("both quality gates run the tesseract build tests, and audit runs them on macOS too", () => {
   const prePush = readFileSync(new URL("./pre-push.sh", import.meta.url), "utf8");
   assert.match(prePush, /node --test scripts\/tesseract-build\.test\.mjs/);
@@ -1000,11 +1033,12 @@ test("Windows audit records fresh-process HEIC preview memory evidence", () => {
 
 const version = "0.3.11";
 const replacementCandidateVersion = "0.3.11";
-const installers = [
+const published = [
   `Goop_${version}_aarch64.dmg`,
   "Goop_aarch64.app.tar.gz",
+  `Goop_${version}_sidecar-sources.tar`,
 ];
-const expectedAssets = [...installers, ...installers.map((name) => `${name}.sha256`)].sort();
+const expectedAssets = [...published, ...published.map((name) => `${name}.sha256`)].sort();
 const require = createRequire(import.meta.url);
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
@@ -1079,7 +1113,7 @@ async function exercisePublish({
   try {
     const root = "release-input/macos";
     mkdirSync(join(directory, root), { recursive: true });
-    for (const [index, name] of installers.entries()) {
+    for (const [index, name] of published.entries()) {
       const bytes = Buffer.from(`installer:${name}`);
       if (missingAsset !== name) writeFileSync(join(directory, root, name), bytes);
       const hash = createHash("sha256").update(bytes).digest("hex");
@@ -1466,4 +1500,35 @@ test("an unreadable bundled file is reported, never fatal", needsMacTools, () =>
   const run = runFloorCheck({ bundled: { ...bundledBinaries, "notes.txt": "not a binary\n" } });
   assert.equal(run.status, 0, run.log);
   assert.match(run.log, /^notes\.txt +no macOS build version$/m);
+});
+
+// SIDECAR-SOURCES.txt in the app sends users to Goop_<version>_sidecar-sources.tar
+// on the release page, so every release must build that tar from the sidecars
+// it bundles and publish it beside the installers.
+test("the release collects, stages and publishes the sidecar source bundle", () => {
+  const build = job("build");
+  const collectStep = namedStep(build, "Collect sidecar sources");
+  assert.match(collectStep, macosStepGuard);
+  assert.match(collectStep, /^ {10}GALLERY_DL_PYTHON: \$\{\{ steps\.python\.outputs\.python-version \}\}$/m);
+  assert.match(
+    collectStep,
+    /^ {8}run: \.\/scripts\/collect-sidecar-sources\.sh "\$RUNNER_TEMP\/sidecar-sources\.tar"$/m,
+  );
+
+  const at = (needle) => {
+    const index = build.indexOf(needle);
+    assert.notEqual(index, -1, `missing ${needle}`);
+    return index;
+  };
+  assert.ok(at("- name: Fetch sidecars") < at("- name: Collect sidecar sources"), "it reads what the fetch left");
+  assert.ok(
+    at("- name: Collect sidecar sources") < at("tauri-apps/tauri-action@"),
+    "an unmatched source stops the release before the long build",
+  );
+
+  const stage = runBlock(namedStep(build, "Stage release assets"));
+  assert.match(stage, /\[ -s "\$sources" \] \|\| \{ echo "::error::missing sidecar source bundle/);
+  assert.match(stage, /cp "\$sources" "release-assets\/Goop_\$\{RELEASE_VERSION\}_sidecar-sources\.tar"/);
+  assert.match(runBlock(namedStep(build, "SHA-256 the staged assets")), /\[ "\$count" -eq 3 \]/);
+  assert.ok(expectedAssets.includes(`Goop_${version}_sidecar-sources.tar.sha256`));
 });

@@ -216,7 +216,7 @@ else
   echo "  ok   a refused final install preserves the destination and cleans up"
 fi
 
-# 8. The sidecar build must not bypass verification, and the expected 12
+# 8. The sidecar build must not bypass verification, and the expected 10
 # external artifacts lock the coverage count. Adding or removing a download
 # requires this assertion to move with it.
 unverified_fetches="$({
@@ -227,11 +227,11 @@ if [ -n "$unverified_fetches" ]; then
   echo "  FAIL fetch-sidecars.sh contains unverified downloads:"
   echo "$unverified_fetches" | sed 's/^/       /'
   fail=1
-elif [ "$verified_count" != "12" ]; then
-  echo "  FAIL expected 12 verified sidecar artifacts, found $verified_count"
+elif [ "$verified_count" != "10" ]; then
+  echo "  FAIL expected 10 verified sidecar artifacts, found $verified_count"
   fail=1
 else
-  echo "  ok   all 12 sidecar artifacts are checksum-verified"
+  echo "  ok   all 10 sidecar artifacts are checksum-verified"
 fi
 
 # Linux is audit-only and needs externalBin paths to exist, but the Rust job

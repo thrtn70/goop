@@ -4,23 +4,21 @@ Goop is MIT-licensed. It also ships the separate programs below, which Goop
 starts as child processes. Each keeps its own license. The license texts are
 in this folder: GPL-2.0.txt, GPL-3.0.txt, AGPL-3.0.txt and Apache-2.0.txt.
 
-FFmpeg and ffprobe 7.0 (macOS, Apple Silicon)
-  License: GPL-2.0-or-later. These are static builds published by
-  osxexperts.net, configured with --enable-gpl and linked with libx264 and
-  libx265, among other libraries. Goop does not modify them.
-  Build configuration: --enable-gpl --enable-libvmaf --enable-libopenjpeg
-  --enable-libopus --enable-libmp3lame --enable-libx264 --enable-libx265
-  --enable-libvpx --enable-libwebp --enable-libass --enable-libfreetype
-  --enable-fontconfig --enable-libtheora --enable-libvorbis --enable-libsnappy
-  --enable-libaom --enable-libvidstab --enable-libzimg --enable-libsvtav1
-  --enable-libharfbuzz --enable-libkvazaar --enable-ffplay --enable-postproc
-  --enable-neon --enable-runtime-cpudetect
-  Source: https://ffmpeg.org/releases/ffmpeg-7.0.tar.xz
-  Shipped archives (SHA-256):
-    https://web.archive.org/web/20260527053502id_/https://www.osxexperts.net/ffmpeg7arm.zip
-    563111a239fe70d2e5c84a5382204a7d0bf0a332385a92a44baff36d313e27f2
-    https://web.archive.org/web/20240417234054id_/https://www.osxexperts.net/ffprobe7arm.zip
-    e5ae34ee2f0b3594892a695fd733646904bbc7eb40af3b359ed91538ddcb5513
+Each Goop release at https://github.com/thrtn70/goop/releases carries a
+source bundle, Goop_<version>_sidecar-sources.tar. It holds the source of
+every program below as that release ships it: the source archives, the
+Homebrew recipes and Goop scripts each was built with, and the libraries
+bundled with it.
+
+FFmpeg and ffprobe 7.1.6 (macOS, Apple Silicon)
+  License: GPL-2.0-or-later. Goop builds both programs from source with
+  scripts/build-ffmpeg-macos.sh in Goop's repository, configured with
+  --enable-gpl and statically linked with x264, x265, libvpx, LAME, Opus,
+  Vorbis, Ogg, libwebp, dav1d, libass, FreeType, FriBidi and HarfBuzz. The
+  version and license of each library, with its license text, are in
+  ffmpeg-THIRD_PARTY_LICENSES.txt in this folder.
+  Source: https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz, and every library
+  archive the build compiled, in the release's source bundle.
 
 gallery-dl 1.32.19
   License: GPL-2.0. Goop builds the macOS program from the released source

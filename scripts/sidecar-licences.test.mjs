@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LICENCE_TEXTS, bundledLicenceProblems } from "./check-bundled-licences.mjs";
+import { CHECKOUT_NOTICES, LICENCE_TEXTS, bundledLicenceProblems } from "./check-bundled-licences.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const config = JSON.parse(read("src-tauri/tauri.conf.json"));
@@ -24,8 +24,9 @@ const entry = (heading) => {
   return lines.slice(start, end === -1 ? undefined : end).join("\n");
 };
 
-test("the desktop bundle maps every license text and the source notice", () => {
-  for (const resource of [...Object.keys(LICENCE_TEXTS), "licenses/SIDECAR-SOURCES.txt"]) {
+test("the desktop bundle maps every license text and notice", () => {
+  assert.deepEqual(CHECKOUT_NOTICES, ["licenses/SIDECAR-SOURCES.txt", "licenses/ffmpeg-THIRD_PARTY_LICENSES.txt"]);
+  for (const resource of [...Object.keys(LICENCE_TEXTS), ...CHECKOUT_NOTICES]) {
     assert.equal(config.bundle.resources[resource], resource);
   }
 });
@@ -42,27 +43,40 @@ test("a truncated or missing license file in a packaged app is reported", () => 
     assert.deepEqual(bundledLicenceProblems(resources), []);
     writeFileSync(join(resources, "licenses", "GPL-2.0.txt"), "GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n");
     rmSync(join(resources, "licenses", "SIDECAR-SOURCES.txt"));
+    writeFileSync(join(resources, "licenses", "ffmpeg-THIRD_PARTY_LICENSES.txt"), "stale\n");
     const problems = bundledLicenceProblems(resources);
-    assert.equal(problems.length, 2);
+    assert.equal(problems.length, 3);
     assert.match(problems.join("\n"), /GPL-2\.0\.txt/);
-    assert.match(problems.join("\n"), /SIDECAR-SOURCES\.txt/);
+    assert.match(problems.join("\n"), /SIDECAR-SOURCES\.txt is missing/);
+    assert.match(problems.join("\n"), /ffmpeg-THIRD_PARTY_LICENSES\.txt has SHA-256/);
   } finally {
     rmSync(app, { recursive: true, force: true });
   }
 });
 
-test("the FFmpeg entry names the exact pinned archives the macOS build ships", () => {
-  const archives = [...fetchScript.matchAll(/fetch_verified "(https:\/\/web\.archive\.org\/[^"]*osxexperts\.net\/(ffmpeg|ffprobe)(\d+)arm\.zip)" \\\n\s+"([0-9a-f]{64})"/g)];
-  assert.deepEqual(archives.map(match => match[2]), ["ffmpeg", "ffprobe"]);
-  const ffmpeg = entry("FFmpeg and ffprobe ");
-  for (const [, url, , major, sha] of archives) {
-    assert.match(ffmpeg, new RegExp(`^FFmpeg and ffprobe ${major}\\.`));
-    assert.ok(ffmpeg.includes(url), `FFmpeg entry names ${url}`);
-    assert.ok(ffmpeg.includes(sha), `FFmpeg entry names SHA-256 ${sha}`);
-    assert.match(ffmpeg, new RegExp(`https://ffmpeg\\.org/releases/ffmpeg-${major}\\.[\\d.]+\\.tar\\.xz`));
-  }
+const ffmpegBuild = read("scripts/build-ffmpeg-macos.sh");
+const ffmpegPins = (ffmpegBuild.match(/^SOURCES=\(\n([\s\S]*?)\n\)$/m)?.[1] ?? "")
+  .split("\n")
+  .map((line) => line.trim().replace(/^"|"$/g, "").split("|"));
+
+test("the FFmpeg entry describes the build Goop makes from pinned source", () => {
+  assert.ok(ffmpegPins.length >= 10, "build-ffmpeg-macos.sh pins its sources");
+  const [, version, , url] = ffmpegPins.at(-1);
+  const ffmpeg = entry(`FFmpeg and ffprobe ${version} `);
+  assert.ok(ffmpeg.includes(url), `the FFmpeg entry links ${url}`);
   assert.match(ffmpeg, /GPL-2\.0-or-later/);
   assert.match(ffmpeg, /--enable-gpl/);
+  assert.match(ffmpeg, /scripts\/build-ffmpeg-macos\.sh/);
+  assert.match(ffmpeg, /ffmpeg-THIRD_PARTY_LICENSES\.txt/);
+  assert.doesNotMatch(notice, /osxexperts/i, "no third-party FFmpeg build is shipped any more");
+});
+
+test("the notice points to the source bundle every release publishes", () => {
+  const release = read(".github/workflows/release.yml");
+  assert.ok(release.includes("Goop_${RELEASE_VERSION}_sidecar-sources.tar"), "release.yml stages the bundle");
+  assert.match(notice, /Goop_<version>_sidecar-sources\.tar/);
+  assert.match(notice, /https:\/\/github\.com\/thrtn70\/goop\/releases/);
+  assert.match(licensing, /_sidecar-sources\.tar/);
 });
 
 test("the gallery-dl entry matches the version macOS actually builds", () => {

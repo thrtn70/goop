@@ -84,10 +84,11 @@ jobs:
         run: echo "TARGET=$(rustc -vV | awk '/host/ {print $2}')" >> "$GITHUB_ENV"
       # Verified sidecar downloads, kept by SHA-256 between runs so an outage
       # at a pinned download host does not fail the fetch below. On 2026-10-18
-      # osxexperts.net answered 503 for about three hours and every macOS
-      # sidecar-smoke leg failed its fetch. On a hit the fetch still runs and
-      # fetch_verified re-checks every restored byte against its pin; a
-      # mismatch fails the job instead of falling back to the network.
+      # osxexperts.net, then the macOS FFmpeg host, answered 503 for about
+      # three hours and every macOS sidecar-smoke leg failed its fetch. On a
+      # hit the fetch still runs and fetch_verified re-checks every restored
+      # byte against its pin; a mismatch fails the job instead of falling
+      # back to the network.
       #
       # The key moves with fetch-sidecars.sh, which holds every pin. On a
       # miss the newest older snapshot is restored, so a pin bump downloads
@@ -180,6 +181,7 @@ jobs:
       - run: node --test scripts/release-workflow.test.mjs
       - run: node --test scripts/heif-deps.test.mjs
       - run: node --test scripts/tesseract-build.test.mjs
+      - run: node --test scripts/ffmpeg-build.test.mjs
       - run: node --test scripts/check-gallery-dl-runtime.test.mjs
       - run: node --test scripts/check-yt-dlp-runtime.test.mjs
       - run: node --test scripts/sidecar-provenance.test.mjs
@@ -189,6 +191,7 @@ jobs:
       - run: node --test scripts/video-hardware-contract.test.mjs
       - run: node --test scripts/npm-audit-gate.test.mjs
       - run: node --test scripts/sidecar-download-cache.test.mjs
+      - run: node --test scripts/sidecar-sources.test.mjs
       - run: npm run build
 
   legal:
@@ -225,8 +228,8 @@ jobs:
     strategy:
       # The two legs fetch from different upstreams and assert different
       # things (see the ffmpeg feature checks below — an encoder present
-      # in gyan's Windows build can be absent from the osxexperts macOS
-      # one). Cancelling one because the other failed hides half the
+      # in gyan's Windows build can be absent from the macOS one Goop
+      # builds). Cancelling one because the other failed hides half the
       # answer and, when the cause is a transient download, turns one
       # flaky fetch into two red checks.
       fail-fast: false
@@ -284,6 +287,14 @@ jobs:
       - name: Tesseract build tests (macOS)
         if: runner.os == 'macOS'
         run: node --test scripts/tesseract-build.test.mjs
+      - name: FFmpeg build tests (macOS)
+        if: runner.os == 'macOS'
+        run: node --test scripts/ffmpeg-build.test.mjs
+      # The sidecar source collector writes its tar with macOS tar, so its
+      # scratch runs skip on the Linux web job too.
+      - name: Sidecar source collector tests (macOS)
+        if: runner.os == 'macOS'
+        run: node --test scripts/sidecar-sources.test.mjs
       # On Windows the harnesses run every owned process inside the launcher's
       # job and refuse to start without it, so build it before they run.
       - name: Build the owned-process launcher (Windows)
@@ -323,6 +334,17 @@ jobs:
         with:
           path: .tesseract-deps
           key: tesseract-${{ runner.os }}-macos-${{ steps.macos-floor.outputs.version }}-image-${{ steps.runner-image.outputs.version }}-${{ hashFiles('scripts/build-tesseract-macos.sh') }}
+      # fetch-sidecars.sh also builds ffmpeg and ffprobe from pinned source
+      # (scripts/build-ffmpeg-macos.sh), which takes several minutes. The
+      # build links only Apple's system libraries, so the floor and the script,
+      # which holds every source pin, are the whole key. The script checks a
+      # restored build, its kept source archives included, before it reuses
+      # it. release.yml builds FFmpeg every time and restores no cache.
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        if: runner.os == 'macOS'
+        with:
+          path: .ffmpeg-deps
+          key: ffmpeg-${{ runner.os }}-macos-${{ steps.macos-floor.outputs.version }}-${{ hashFiles('scripts/build-ffmpeg-macos.sh') }}
       - name: Resolve target
         shell: bash
         run: echo "TARGET=$(rustc -vV | awk '/host/ {print $2}')" >> "$GITHUB_ENV"
@@ -783,7 +805,7 @@ jobs:
       # encoder the sidecar lacks. Both runners matter and neither is
       # redundant: the two ffmpeg sources are built with different library
       # sets, which is how AVI shipped naming `libxvid` — present in gyan's
-      # Windows build, absent from the osxexperts macOS one, so every AVI
+      # Windows build, absent from the macOS one, so every AVI
       # conversion needing a video encode failed on macOS only.
       - name: Video conversions (real ffmpeg)
         shell: bash

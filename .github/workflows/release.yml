@@ -195,6 +195,17 @@ jobs:
       - name: Fetch sidecars
         shell: bash
         run: ./scripts/fetch-sidecars.sh "${{ matrix.target }}"
+      # The complete corresponding source of every sidecar just fetched or
+      # built: each archive, recipe, patch and wheel it came from, plus Goop's
+      # own packaging scripts. SIDECAR-SOURCES.txt in the app points users to
+      # this tar on the release page. It runs straight after the fetch so a
+      # source that cannot be matched stops the release before the long build.
+      - name: Collect sidecar sources
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          GALLERY_DL_PYTHON: ${{ steps.python.outputs.python-version }}
+        run: ./scripts/collect-sidecar-sources.sh "$RUNNER_TEMP/sidecar-sources.tar"
       - run: npm ci
       # The macOS sidecar fixes (gallery-dl/yt-dlp Library Validation, plus the
       # gs/tesseract @loader_path sibling dylibs) all depend on Tauri signing
@@ -441,10 +452,13 @@ jobs:
           mkdir -p release-assets
           dmg="target/${{ matrix.target }}/release/bundle/dmg/Goop_${RELEASE_VERSION}_aarch64.dmg"
           app="target/${{ matrix.target }}/release/bundle/macos/Goop.app.tar.gz"
+          sources="$RUNNER_TEMP/sidecar-sources.tar"
           [ -s "$dmg" ] || { echo "::error::missing macOS installer $dmg"; exit 1; }
           [ -s "$app" ] || { echo "::error::missing macOS app archive $app"; exit 1; }
+          [ -s "$sources" ] || { echo "::error::missing sidecar source bundle $sources"; exit 1; }
           cp "$dmg" "release-assets/Goop_${RELEASE_VERSION}_aarch64.dmg"
           cp "$app" "release-assets/Goop_aarch64.app.tar.gz"
+          cp "$sources" "release-assets/Goop_${RELEASE_VERSION}_sidecar-sources.tar"
 
       - name: SHA-256 the staged assets
         shell: bash
@@ -464,7 +478,7 @@ jobs:
             printf '%s  %s\n' "$hash" "$file" | $SHA -c - >/dev/null
             count=$((count + 1))
           done
-          [ "$count" -eq 2 ] || { echo "::error::expected two staged assets for ${{ matrix.target }}, found $count"; exit 1; }
+          [ "$count" -eq 3 ] || { echo "::error::expected three staged assets for ${{ matrix.target }}, found $count"; exit 1; }
 
       - name: Upload verified build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -507,11 +521,14 @@ jobs:
             const version = process.env.RELEASE_VERSION;
             const tag = context.ref.replace('refs/tags/', '');
             const inputRoot = 'release-input';
-            const installers = [
+            // The two installers, and the sidecar source bundle the app's
+            // SIDECAR-SOURCES.txt points to.
+            const published = [
               `Goop_${version}_aarch64.dmg`,
               'Goop_aarch64.app.tar.gz',
+              `Goop_${version}_sidecar-sources.tar`,
             ];
-            const expected = [...installers, ...installers.map(name => `${name}.sha256`)].sort();
+            const expected = [...published, ...published.map(name => `${name}.sha256`)].sort();
             const files = new Map();
             const roots = [];
             for (const entry of fs.readdirSync(inputRoot, { withFileTypes: true })) {
@@ -548,7 +565,7 @@ jobs:
               core.setFailed(`release asset allowlist mismatch; expected ${expected.join(', ')}, got ${actual.join(', ')}`);
               return;
             }
-            for (const name of installers) {
+            for (const name of published) {
               const line = fs.readFileSync(files.get(`${name}.sha256`), 'utf8').trim();
               const match = /^([0-9a-f]{64})  ([^/\\]+)$/.exec(line);
               if (!match || match[2] !== name) {
