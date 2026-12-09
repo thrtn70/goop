@@ -136,41 +136,75 @@ function withRepo(config, body, entries = fixtureArchives) {
 
 const declaring = (floor) => ({ bundle: { macOS: { minimumSystemVersion: floor } } });
 
-// What the script records about a build it made, one fact per line.
+// What the script records about a build it made, one fact per line, ending
+// with the SHA-256 of each program in the prefix.
 function buildInfo(root, { floor = declaredFloor } = {}) {
   const scriptSha = sha256(readFileSync(join(root, "scripts", "build-ffmpeg-macos.sh")));
   const sources = fixtureArchives.map((e) => `${e.name}|${e.version}|${e.sha256}`);
-  return [...sources, `macos ${floor}`, `script ${scriptSha}`].join("\n") + "\n";
+  const programs = ["ffmpeg", "ffprobe"].map((name) => {
+    const path = join(root, ".ffmpeg-deps", "bin", name);
+    return `${name} ${existsSync(path) ? sha256(readFileSync(path)) : "none"}`;
+  });
+  return [...sources, `macos ${floor}`, `script ${scriptSha}`, ...programs].join("\n") + "\n";
+}
+
+const requiredEncoders = buildScript.match(/^REQUIRED_ENCODERS=\((.*)\)$/m)[1].split(" ");
+
+// A stand-in program that answers -version, -encoders, -filters and
+// -protocols the way the named FFmpeg program does.
+function fixtureProgram(name, { version = "7.1.6", encoders = requiredEncoders, linked = false } = {}) {
+  const quote = (text) => JSON.stringify(text);
+  const listing = encoders.map((encoder) => ` V....D ${encoder}  fixture\n`).join("");
+  return `#include <stdio.h>
+#include <string.h>
+${linked ? "int fixture_probe(void);" : ""}
+int main(int argc, char **argv) {
+  ${linked ? "fixture_probe();" : ""}
+  for (int i = 1; i < argc; i++) {
+    if (!strcmp(argv[i], "-version")) printf("%s version %s Copyright (c) fixture\\n", ${quote(name)}, ${quote(version)});
+    if (!strcmp(argv[i], "-encoders")) fputs(${quote(listing)}, stdout);
+    if (!strcmp(argv[i], "-filters")) puts(" ... subtitles  V->V  Render text subtitles");
+    if (!strcmp(argv[i], "-protocols")) puts("Input:\\n  https");
+  }
+  return 0;
+}
+`;
 }
 
 // A prefix shaped like a finished build: an ffmpeg and an ffprobe linked for
 // the given macOS, the kept source archives, and the build record.
 function populatePrefix(
   root,
-  { ffmpegMinos = declaredFloor, ffprobeMinos = declaredFloor, info, linksDylib = false, sources = fixtureArchives } = {},
+  {
+    ffmpegMinos = declaredFloor,
+    ffprobeMinos = declaredFloor,
+    info,
+    linksDylib = false,
+    sources = fixtureArchives,
+    programs = {},
+    afterRecord = () => {},
+  } = {},
 ) {
   const prefix = join(root, ".ffmpeg-deps");
   for (const directory of ["bin", "lib", "sources"]) mkdirSync(join(prefix, directory), { recursive: true });
-  writeFileSync(join(root, "main.c"), "int main(void) { return 0; }\n");
   writeFileSync(join(root, "lib.c"), "int fixture_probe(void) { return 0; }\n");
-  writeFileSync(join(root, "linked.c"), "int fixture_probe(void);\nint main(void) { return fixture_probe(); }\n");
   const clang = (args) => {
     const run = spawnSync("clang", args, { cwd: root, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
   };
   const dylib = join(prefix, "lib", "libfixture.dylib");
   if (linksDylib) clang(["-dynamiclib", `-mmacosx-version-min=${declaredFloor}`, "-install_name", dylib, "lib.c", "-o", dylib]);
-  const link = (minos, out) =>
-    clang(
-      linksDylib
-        ? [`-mmacosx-version-min=${minos}`, "linked.c", dylib, "-o", out]
-        : [`-mmacosx-version-min=${minos}`, "main.c", "-o", out],
-    );
-  link(ffmpegMinos, join(prefix, "bin", "ffmpeg"));
-  link(ffprobeMinos, join(prefix, "bin", "ffprobe"));
+  const link = (name, minos) => {
+    const source = join(root, `${name}.c`);
+    writeFileSync(source, fixtureProgram(programs[name] ?? name, { ...programs.options, linked: linksDylib }));
+    clang([`-mmacosx-version-min=${minos}`, source, ...(linksDylib ? [dylib] : []), "-o", join(prefix, "bin", name)]);
+  };
+  link("ffmpeg", ffmpegMinos);
+  link("ffprobe", ffprobeMinos);
   for (const entry of sources) writeFileSync(join(prefix, "sources", entry.archive), entry.body);
   const record = info === undefined ? buildInfo(root) : info;
   if (record !== null) writeFileSync(join(prefix, "BUILD-INFO"), record);
+  afterRecord(prefix);
   return prefix;
 }
 
@@ -247,16 +281,26 @@ test("FFmpeg is built for the floor and checked after it is built", () => {
   const install = buildScript.lastIndexOf("run make install");
   assert.notEqual(install, -1);
   const after = buildScript.slice(install);
-  assert.match(after, /stale="\$\(stale_report\)"/, "the finished build is checked like a reused one");
-  assert.match(after, /-version/, "the finished build must report the pinned version");
+  const checked = after.indexOf('stale="$(prefix_report)"');
+  const validated = after.indexOf('problems="$(validate_programs)"');
+  const recorded = after.indexOf('record > "${PREFIX}/BUILD-INFO.partial"');
+  assert.ok(checked !== -1 && validated !== -1, "the finished build is checked like a reused one");
+  assert.ok(recorded > validated && recorded > checked, "the build record is written only after the checks pass");
+  assert.match(after, /^mv "\$\{PREFIX\}\/BUILD-INFO\.partial" "\$\{PREFIX\}\/BUILD-INFO"$/m);
+  assert.doesNotMatch(buildScript.slice(0, install), /> "\$\{PREFIX\}\/BUILD-INFO/, "no record is written before the build is checked");
   for (const encoder of ["libx264", "libx265", "libvpx-vp9", "libmp3lame", "libopus", "libvorbis", "libwebp"]) {
     assert.match(buildScript, new RegExp(`^REQUIRED_ENCODERS=\\(.*\\b${encoder}\\b`, "m"), `${encoder} is not required`);
   }
-  assert.match(after, /grep -qw subtitles/, "the subtitles filter Goop burns subtitles with");
-  assert.match(after, /grep -qw https/, "the https protocol");
+  const validation = buildScript.slice(buildScript.indexOf("validate_programs() {"), buildScript.indexOf("stale_report() {"));
+  assert.match(validation, /for name in ffmpeg ffprobe; do/, "both programs report who they are");
+  assert.match(validation, /-version/, "the programs must report the pinned version");
+  assert.match(validation, /grep -qw subtitles/, "the subtitles filter Goop burns subtitles with");
+  assert.match(validation, /grep -qw https/, "the https protocol");
   // Under pipefail, grep -q exiting at its first match cuts ffmpeg off with
   // SIGPIPE and fails the pipeline, so a present feature reads as missing.
-  assert.doesNotMatch(after, /bin\/ffmpeg"[^\n]*\|\s*grep -q/, "capture ffmpeg's output before grep -q reads it");
+  assert.doesNotMatch(buildScript, /bin\/ffmpeg"[^\n]*\|\s*grep -q/, "capture ffmpeg's output before grep -q reads it");
+  const stale = buildScript.slice(buildScript.indexOf("stale_report() {"));
+  assert.match(stale, /validate_programs/, "a reused build is validated too");
 });
 
 test("libvpx is configured for macOS, not iOS", () => {
@@ -358,6 +402,19 @@ test("an FFmpeg build that is not the one this checkout would make is rebuilt", 
   await stale("a source archive is missing", { sources: fixtureArchives.slice(1) }, /sources\/libfixture-1\.0\.tar\.gz: missing/);
   await stale("a source archive does not match its pin", { sources: altered }, /sources\/libfixture-1\.0\.tar\.gz: SHA-256/);
   await stale("ffmpeg loads a library outside the system", { linksDylib: true }, /bin\/ffmpeg: links .*libfixture\.dylib/);
+  await stale("ffprobe in both slots", { programs: { ffmpeg: "ffprobe" } }, /bin\/ffmpeg: reports 'ffprobe version 7\.1\.6'/);
+  await stale("ffmpeg in both slots", { programs: { ffprobe: "ffmpeg" } }, /bin\/ffprobe: reports 'ffmpeg version 7\.1\.6'/);
+  await stale("programs of another FFmpeg version", { programs: { options: { version: "7.0" } } }, /bin\/ffmpeg: reports 'ffmpeg version 7\.0'/);
+  await stale(
+    "a program without a required encoder",
+    { programs: { options: { encoders: requiredEncoders.filter((e) => e !== "libx265") } } },
+    /bin\/ffmpeg: lacks the libx265 encoder/,
+  );
+  await stale(
+    "a program replaced after the record",
+    { afterRecord: (prefix) => copyFileSync(join(prefix, "bin", "ffprobe"), join(prefix, "bin", "ffmpeg")) },
+    /BUILD-INFO: built from other pins, floor or script, or the programs changed since/,
+  );
 });
 
 test("otool that cannot run fails the FFmpeg build and keeps the prefix", needsMacTools, () => {

@@ -25,7 +25,6 @@ import { fileURLToPath } from "node:url";
 // stubbed to fail, so nothing reaches the network.
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const collectorPath = join(scriptsDir, "collect-sidecar-sources.sh");
-const collector = readFileSync(collectorPath, "utf8");
 const fetchSidecars = readFileSync(join(scriptsDir, "fetch-sidecars.sh"), "utf8");
 const requirements = readFileSync(join(scriptsDir, "gallery-dl-macos-requirements.txt"), "utf8");
 
@@ -55,7 +54,8 @@ function run(cmd, args, options) {
 
 // Every payload the collector downloads, keyed by a short name. Each is served
 // from GOOP_SIDECAR_CACHE under its SHA-256, the way CI restores the cache.
-const payloads = Object.fromEntries(
+const payload = (body) => ({ body, sha: sha256(body) });
+const basePayloads = Object.fromEntries(
   [
     "tesseract",
     "yt-dlp",
@@ -66,16 +66,121 @@ const payloads = Object.fromEntries(
     "foo",
     "foo-patch",
     "foo-extra",
-  ].map((name) => {
-    const body = `fixture ${name} payload\n`;
-    return [name, { body, sha: sha256(body) }];
-  }),
+    "yt-dlp-workflow",
+    "pyinstaller",
+    "pycryptodomex",
+    "curl-cffi",
+    "mutagen",
+    "requests",
+    "cpython-3.14.6",
+    "cpython-3.14.7",
+    "openssl",
+    "sqlite",
+    "mpdecimal",
+    "zstd",
+  ].map((name) => [name, payload(`fixture ${name} payload\n`)]),
 );
+
+// The Python packages of the fixture lock: set, name, version, file name.
+const pythonPackages = [
+  ["yt-dlp", "pyinstaller", "6.0", "pyinstaller-6.0.tar.gz"],
+  ["yt-dlp", "pycryptodomex", "3.0", "pycryptodomex-3.0.tar.gz"],
+  ["yt-dlp", "curl-cffi", "0.1", "curl_cffi-0.1.tar.gz"],
+  ["yt-dlp", "mutagen", "1.0", "mutagen-1.0.tar.gz"],
+  ["gallery-dl", "requests", "2.0", "requests-2.0.tar.gz"],
+];
+// Upstream's requirement file pins each yt-dlp package with its hashes, the
+// way pip-compile --generate-hashes writes them.
+const upstreamRequirements = pythonPackages
+  .filter(([set]) => set === "yt-dlp")
+  .map(([, name, version]) => `${name}==${version} \\\n    --hash=sha256:${"0".repeat(64)} \\\n    --hash=sha256:${basePayloads[name].sha}\n`)
+  .join("");
+const payloads = { ...basePayloads, "yt-dlp-requirements": payload(upstreamRequirements) };
+
+// The bundled yt-dlp stand-in: it prints the -v report the test supplies,
+// on stderr, and exits 2 the way yt-dlp does without a URL.
+const ytDlpStub = '#!/bin/sh\ncat "$STUB_YT_DLP_REPORT" >&2\nexit 2\n';
+const YT_DLP_COMMIT = `abc1234${"5".repeat(33)}`;
+const ytDlpReport = ({
+  version = "2026.01.02",
+  commit = YT_DLP_COMMIT.slice(0, 9),
+  python = "3.14.7",
+  openssl = "3.5.7",
+  libraries = "Cryptodome-3.0, curl_cffi-0.1, mutagen-1.0, sqlite3-3.50.4",
+} = {}) =>
+  [
+    "[debug] Command-line config: ['-v', '--ignore-config', '--no-update', '--no-cache-dir']",
+    `[debug] yt-dlp version stable@${version} from yt-dlp/yt-dlp [${commit}] (darwin_exe)`,
+    `[debug] Python ${python} (CPython arm64 64bit) - macOS-15.0-arm64-arm-64bit-Mach-O (OpenSSL ${openssl} 9 Jun 2026)`,
+    `[debug] Optional libraries: ${libraries}`,
+    "",
+  ].join("\n");
+
+// What the gallery-dl interpreter reports about its runtime.
+const pythonReport = ({ cpython = "3.14.6", openssl = "3.5.7" } = {}) =>
+  `cpython ${cpython}\nopenssl ${openssl}\nsqlite 3.50.4\nmpdecimal 4.0.1\nzstd 1.5.7\n`;
+
+function fixtureLock() {
+  const line = (...fields) => fields.join(" ");
+  return [
+    "# fixture lock",
+    line("yt-dlp", "binary", "yt-dlp_macos", "2026.01.02", sha256(ytDlpStub), "https://example.invalid/yt-dlp_macos"),
+    "",
+    line("yt-dlp", "build", ".github/workflows/build.yml", YT_DLP_COMMIT, payloads["yt-dlp-workflow"].sha,
+      "https://example.invalid/build.yml"),
+    line("yt-dlp", "build", "bundle/requirements/macos.txt", YT_DLP_COMMIT, payloads["yt-dlp-requirements"].sha,
+      "https://example.invalid/macos.txt"),
+    ...pythonPackages.map(([set, name, version, file]) =>
+      line(set, "package", name, version, payloads[name].sha, `https://example.invalid/${file}`)),
+    line("python", "runtime", "cpython", "3.14.6", payloads["cpython-3.14.6"].sha, "https://example.invalid/Python-3.14.6.tar.xz"),
+    line("python", "runtime", "cpython", "3.14.7", payloads["cpython-3.14.7"].sha, "https://example.invalid/Python-3.14.7.tar.xz"),
+    line("python", "runtime", "openssl", "3.5.7", payloads.openssl.sha, "https://example.invalid/openssl-3.5.7.tar.gz"),
+    line("python", "runtime", "sqlite", "3.50.4", payloads.sqlite.sha, "https://example.invalid/sqlite-autoconf-3500400.tar.gz"),
+    line("python", "runtime", "mpdecimal", "4.0.1", payloads.mpdecimal.sha, "https://example.invalid/mpdecimal-4.0.1.tar.gz"),
+    line("python", "runtime", "zstd", "1.5.7", payloads.zstd.sha, "https://dead.invalid/zstd-1.5.7.tar.gz",
+      "https://example.invalid/zstd-1.5.7.tar.gz"),
+    "",
+  ].join("\n");
+}
 
 const recipeLine = (...fields) => `#> ${fields.join("\t")}`;
 
+// Real Mach-O files, so the collector can match bundled copies to kegs by
+// their build ID (LC_UUID). Each flavour compiles to a different build; the
+// "bundled" copy has its install name rewritten the way fetch-sidecars.sh
+// rewrites it, which changes its bytes but not its build ID.
+const machOCache = process.platform === "darwin" ? mkdtempSync(join(tmpdir(), "goop-sidecar-macho-")) : null;
+process.on("exit", () => machOCache && rmSync(machOCache, { recursive: true, force: true }));
+
+function machO(flavour, { kind = "dylib", bundled = false } = {}) {
+  const out = join(machOCache, `${flavour}.${kind}${bundled ? ".bundled" : ""}`);
+  if (existsSync(out)) return out;
+  if (bundled) {
+    copyFileSync(machO(flavour, { kind }), out);
+    const flag = kind === "dylib" ? ["-id", `@loader_path/${flavour}.dylib`] : ["-add_rpath", "@loader_path"];
+    run("install_name_tool", [...flag, out], { stdio: ["ignore", "pipe", "ignore"] });
+    return out;
+  }
+  const source = join(machOCache, `${flavour}.${kind}.c`);
+  const symbol = `fixture_${flavour.replace(/[^A-Za-z0-9]/g, "_")}`;
+  writeFileSync(
+    source,
+    kind === "dylib"
+      ? `const char *${symbol}(void) { return "${flavour}"; }\n`
+      : `#include <stdio.h>\nint main(void) { puts("${flavour}"); return 0; }\n`,
+  );
+  run("clang", [...(kind === "dylib" ? ["-dynamiclib"] : []), source, "-o", out]);
+  return out;
+}
+
+function placeMachO(dest, flavour, options) {
+  mkdirSync(dirname(dest), { recursive: true });
+  copyFileSync(machO(flavour, options), dest);
+}
+
 // The stub brew prints the "#> " lines of the recipe it is given, standing in
-// for what list-recipe.rb prints for a real one.
+// for what list-recipe.rb prints for a real one. A recipe with a "#! fail"
+// line stands in for one that does not load.
 const recipes = {
   "ghostscript/1.0": [
     recipeLine("formula", "ghostscript", "1.0"),
@@ -104,6 +209,7 @@ function fixturePins({ omit = [], duplicate = [] } = {}) {
   const pins = {
     YT_DLP_VERSION: "2026.01.02",
     YT_DLP_SOURCE_SHA256: payloads["yt-dlp"].sha,
+    YT_DLP_MACOS_SHA256: sha256(ytDlpStub),
     GALLERY_DL_VERSION: "v1.0",
     GALLERY_DL_SOURCE_URL: "https://example.invalid/packages/gallery_dl-1.0.tar.gz",
     GALLERY_DL_SOURCE_SHA256: payloads["gallery-dl"].sha,
@@ -158,7 +264,14 @@ function setup(tweak = () => {}) {
     0o755,
   );
   write(join(scripts, "build-gallery-dl-macos.sh"), "#!/usr/bin/env bash\n", 0o755);
-  write(join(scripts, "gallery-dl-macos-requirements.txt"), "gallery-dl==1.0 \\\n    --hash=sha256:00\n");
+  write(
+    join(scripts, "gallery-dl-macos-requirements.txt"),
+    "gallery-dl==1.0 \\\n    --hash=sha256:00\nrequests==2.0 \\\n    --hash=sha256:11\n",
+  );
+  write(join(scripts, "python-sidecar-sources.lock"), fixtureLock());
+  write(join(binDir, `yt-dlp-${TARGET}`), ytDlpStub, 0o755);
+  write(join(root, "yt-dlp-report"), ytDlpReport());
+  write(join(root, "python-report"), pythonReport());
 
   // The FFmpeg build fetch-sidecars.sh leaves behind, and the copies it bundled.
   const deps = join(repo, ".ffmpeg-deps");
@@ -167,27 +280,50 @@ function setup(tweak = () => {}) {
   write(join(deps, "sources", "ffmpeg-7.1.6.tar.xz"), "ffmpeg source\n");
   write(join(deps, "sources", "x264-1.tar.bz2"), "x264 source\n");
   write(join(deps, "BUILD-INFO"), "build info\n");
-  write(join(repo, ".gitignore"), "/.ffmpeg-deps\n/src-tauri/bin\n");
+  write(join(repo, ".gitignore"), "/.ffmpeg-deps\n/.tesseract-deps\n/src-tauri/bin\n");
   write(join(binDir, `ffmpeg-${TARGET}`), "ffmpeg binary\n", 0o755);
   write(join(binDir, `ffprobe-${TARGET}`), "ffprobe binary\n", 0o755);
-  write(join(binDir, "libfoo.1.dylib"), "bundled foo\n");
-  write(join(binDir, "libtesseract.5.dylib"), "bundled tesseract\n");
 
-  // The fake Homebrew: kegs with their recipes and receipts, and opt links.
-  const keg = (formula, version, libs = []) => {
+  // The tesseract source build fetch-sidecars.sh leaves behind, and its
+  // bundled copies.
+  const tess = join(repo, ".tesseract-deps");
+  placeMachO(join(tess, "bin", "tesseract"), "goop-tesseract", { kind: "exe" });
+  placeMachO(join(tess, "lib", "libtesseract.5.dylib"), "goop-libtesseract");
+  placeMachO(join(binDir, `tesseract-${TARGET}`), "goop-tesseract", { kind: "exe", bundled: true });
+  placeMachO(join(binDir, "libtesseract.5.dylib"), "goop-libtesseract", { bundled: true });
+
+  // The fake Homebrew: kegs with their recipes, receipts and Mach-O files
+  // (path inside the keg -> flavour), and opt links to the newest.
+  const keg = (formula, version, files = {}) => {
     const cellar = join(brew, "Cellar", formula, version);
     write(join(cellar, ".brew", `${formula}.rb`), `${(recipes[`${formula}/${version}`] ?? []).join("\n")}\n`);
     write(join(cellar, "INSTALL_RECEIPT.json"), `{"formula":"${formula}"}\n`);
-    for (const lib of libs) write(join(cellar, "lib", lib), `${formula} ${lib}\n`);
+    for (const [path, flavour] of Object.entries(files)) {
+      placeMachO(join(cellar, path), flavour, { kind: path.startsWith("bin/") ? "exe" : "dylib" });
+    }
     mkdirSync(join(brew, "opt"), { recursive: true });
+    rmSync(join(brew, "opt", formula), { force: true });
     symlinkSync(join("..", "Cellar", formula, version), join(brew, "opt", formula));
     return cellar;
   };
-  keg("ghostscript", "1.0");
-  keg("mupdf-tools", "2.0");
-  keg("foo", "3.0", ["libfoo.1.dylib"]);
-  keg("tesseract", "5.0", ["libtesseract.5.dylib"]);
-  write(join(brew, "bin", "brew"), '#!/bin/sh\n[ "$1" = ruby ] || exit 64\nsed -n "s/^#> //p" "$3"\n', 0o755);
+  keg("ghostscript", "1.0", { "bin/gs": "gs-1.0" });
+  keg("mupdf-tools", "2.0", { "bin/mutool": "mutool-2.0" });
+  keg("foo", "3.0", { "lib/libfoo.1.dylib": "foo-3.0" });
+  keg("tesseract", "5.0", { "lib/libtesseract.5.dylib": "brew-libtesseract" });
+  placeMachO(join(binDir, `gs-${TARGET}`), "gs-1.0", { kind: "exe", bundled: true });
+  placeMachO(join(binDir, `mutool-${TARGET}`), "mutool-2.0", { kind: "exe", bundled: true });
+  placeMachO(join(binDir, "libfoo.1.dylib"), "foo-3.0", { bundled: true });
+  write(
+    join(brew, "bin", "brew"),
+    [
+      "#!/bin/sh",
+      '[ "$1" = ruby ] || exit 64',
+      'if grep -q "^#! fail" "$3"; then echo "fixture: recipe does not load" >&2; exit 1; fi',
+      'sed -n "s/^#> //p" "$3"',
+      "",
+    ].join("\n"),
+    0o755,
+  );
 
   for (const { body, sha } of Object.values(payloads)) write(join(cache, sha), body);
 
@@ -196,7 +332,7 @@ function setup(tweak = () => {}) {
     join(stub, "python3"),
     [
       "#!/bin/sh",
-      'if [ "$1" = -c ]; then echo 3.99.1; exit 0; fi',
+      `if [ "$1" = -I ]; then cat "${join(root, "python-report")}"; exit 0; fi`,
       `echo "$*" > "${join(log, "pip")}"`,
       'while [ "$#" -gt 0 ]; do [ "$1" = -d ] && dir="$2"; shift; done',
       'mkdir -p "$dir" && echo wheel > "$dir/fixture-1.0-py3-none-any.whl"',
@@ -225,6 +361,7 @@ function collect(fixture, extraEnv = {}, out = join(fixture.root, "out", "source
       GOOP_HOMEBREW_PREFIX: fixture.brew,
       GOOP_SIDECAR_CACHE: fixture.cache,
       GALLERY_DL_PYTHON: "3.14.6",
+      STUB_YT_DLP_REPORT: join(fixture.root, "yt-dlp-report"),
       ...extraEnv,
     }),
   });
@@ -270,7 +407,14 @@ test("collects every sidecar source into one verified tar without the network", 
     "tesseract/tesseract-9.9.9.tar.gz",
     "tesseract/build-tesseract-macos.sh",
     "yt-dlp/yt-dlp-2026.01.02.tar.gz",
+    "yt-dlp/build/.github/workflows/build.yml",
+    "yt-dlp/build/bundle/requirements/macos.txt",
+    "yt-dlp/packages/pyinstaller-6.0.tar.gz",
+    "yt-dlp/packages/pycryptodomex-3.0.tar.gz",
+    "yt-dlp/packages/curl_cffi-0.1.tar.gz",
+    "yt-dlp/packages/mutagen-1.0.tar.gz",
     "gallery-dl/gallery_dl-1.0.tar.gz",
+    "gallery-dl/packages/requests-2.0.tar.gz",
     "gallery-dl/build-gallery-dl-macos.sh",
     "gallery-dl/gallery-dl-macos-requirements.txt",
     "gallery-dl/wheels/fixture-1.0-py3-none-any.whl",
@@ -282,7 +426,14 @@ test("collects every sidecar source into one verified tar without the network", 
     "homebrew/foo-3.0/foo-3.0.tar.gz",
     "homebrew/foo-3.0/patches/fix.patch",
     "homebrew/foo-3.0/resources/extra/extra-1.tar.gz",
+    "python/Python-3.14.6.tar.xz",
+    "python/Python-3.14.7.tar.xz",
+    "python/openssl-3.5.7.tar.gz",
+    "python/sqlite-autoconf-3500400.tar.gz",
+    "python/mpdecimal-4.0.1.tar.gz",
+    "python/zstd-1.5.7.tar.gz",
     "goop/scripts/collect-sidecar-sources.sh",
+    "goop/scripts/python-sidecar-sources.lock",
     "goop/.github/workflows/release.yml",
     "goop/src-tauri/tauri.conf.json",
   ]) {
@@ -299,6 +450,8 @@ test("collects every sidecar source into one verified tar without the network", 
     "no AppleDouble files",
   );
   assert.equal(readFileSync(join(bundle, "homebrew/foo-3.0/foo-3.0.tar.gz"), "utf8"), payloads.foo.body);
+  assert.equal(readFileSync(join(bundle, "yt-dlp/packages/mutagen-1.0.tar.gz"), "utf8"), payloads.mutagen.body);
+  assert.equal(readFileSync(join(bundle, "python/zstd-1.5.7.tar.gz"), "utf8"), payloads.zstd.body);
   assert.match(readFileSync(join(bundle, "README.txt"), "utf8"), new RegExp(fixture.head));
 
   const sums = readFileSync(join(bundle, "SHA256SUMS"), "utf8").trim().split("\n");
@@ -320,12 +473,25 @@ test("collects every sidecar source into one verified tar without the network", 
   rmSync(dirname(bundle), { recursive: true, force: true });
 });
 
+test("each keg is the one the bundled copy was built in, not the newest", needsMac, (t) => {
+  // Homebrew upgraded foo after the bundle was made: opt now links 4.0, whose
+  // library is another build. The source must still be 3.0's.
+  const fixture = setup((f) => f.keg("foo", "4.0", { "lib/libfoo.1.dylib": "foo-4.0" }));
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  const result = collect(fixture);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const bundle = extract(result.out);
+  const kegs = readdirSync(join(bundle, "homebrew")).sort();
+  assert.deepEqual(kegs, ["foo-3.0", "ghostscript-1.0", "mupdf-tools-2.0"]);
+  rmSync(dirname(bundle), { recursive: true, force: true });
+});
+
 test("the wheels are for the running interpreter when GALLERY_DL_PYTHON is unset", needsMac, (t) => {
-  const fixture = setup();
+  const fixture = setup((f) => write(join(f.root, "python-report"), pythonReport({ cpython: "3.14.7" })));
   t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
   const result = collect(fixture, { GALLERY_DL_PYTHON: "" });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(readFileSync(join(fixture.log, "pip"), "utf8"), /--python-version 3\.99\.1/);
+  assert.match(readFileSync(join(fixture.log, "pip"), "utf8"), /--python-version 3\.14\.7/);
 });
 
 test("usage errors exit 2", () => {
@@ -349,18 +515,49 @@ const failures = [
   },
   {
     name: "a bundled dylib no keg provides",
-    tweak: (f) => write(join(f.binDir, "libmystery.2.dylib"), "?\n"),
-    pattern: /libmystery\.2\.dylib matches no Homebrew keg/,
+    tweak: (f) => placeMachO(join(f.binDir, "libmystery.2.dylib"), "mystery"),
+    pattern: /libmystery\.2\.dylib matches no installed Homebrew keg's lib\/libmystery\.2\.dylib/,
+  },
+  {
+    name: "a bundled dylib whose keg holds another build",
+    tweak: (f) => placeMachO(join(f.binDir, "libfoo.1.dylib"), "foo-local", { bundled: true }),
+    pattern: /libfoo\.1\.dylib matches no installed Homebrew keg's lib\/libfoo\.1\.dylib/,
   },
   {
     name: "a bundled dylib two kegs provide",
-    tweak: (f) => f.keg("bar", "1.0", ["libfoo.1.dylib"]),
-    pattern: /libfoo\.1\.dylib matches more than one Homebrew keg/,
+    tweak: (f) => f.keg("bar", "1.0", { "lib/libfoo.1.dylib": "foo-3.0" }),
+    pattern: /libfoo\.1\.dylib matches more than one Homebrew keg: bar\/1\.0 foo\/3\.0/,
+  },
+  {
+    name: "a bundled dylib without a build ID",
+    tweak: (f) => write(join(f.binDir, "libfoo.1.dylib"), "not a Mach-O file\n"),
+    pattern: /libfoo\.1\.dylib carries no build ID/,
   },
   {
     name: "a missing ghostscript keg",
-    tweak: (f) => rmSync(join(f.brew, "opt", "ghostscript")),
-    pattern: /Homebrew has no ghostscript/,
+    tweak: (f) => rmSync(join(f.brew, "Cellar", "ghostscript"), { recursive: true }),
+    pattern: /gs-aarch64-apple-darwin matches no installed Homebrew keg's bin\/gs/,
+  },
+  {
+    name: "a missing bundled mutool",
+    tweak: (f) => rmSync(join(f.binDir, `mutool-${TARGET}`)),
+    pattern: /mutool-aarch64-apple-darwin is missing/,
+  },
+  {
+    name: "a bundled libtesseract from Homebrew instead of Goop's build",
+    tweak: (f) => placeMachO(join(f.binDir, "libtesseract.5.dylib"), "brew-libtesseract", { bundled: true }),
+    pattern: /libtesseract\.5\.dylib is not the build in .*\.tesseract-deps\/lib\/libtesseract\.5\.dylib/,
+  },
+  {
+    name: "a bundled tesseract that is not Goop's build",
+    tweak: (f) => placeMachO(join(f.binDir, `tesseract-${TARGET}`), "other-tesseract", { kind: "exe" }),
+    pattern: /tesseract-aarch64-apple-darwin is not the build in .*\.tesseract-deps\/bin\/tesseract/,
+  },
+  {
+    name: "a keg recipe that does not load",
+    tweak: (f) =>
+      write(join(f.brew, "Cellar", "foo", "3.0", ".brew", "foo.rb"), `#! fail\n${recipes["foo/3.0"].join("\n")}\n`),
+    pattern: /cannot read the foo 3\.0 recipe/,
   },
   {
     name: "a keg without its recipe",
@@ -431,10 +628,134 @@ const failures = [
   },
   {
     name: "a wheel download that fails",
-    tweak: (f) => write(join(f.stub, "python3"), '#!/bin/sh\n[ "$1" = -c ] && { echo 3.14.6; exit 0; }\nexit 1\n', 0o755),
+    tweak: (f) =>
+      write(join(f.stub, "python3"), `#!/bin/sh\n[ "$1" = -I ] && { cat "${join(f.root, "python-report")}"; exit 0; }\nexit 1\n`, 0o755),
     pattern: /cannot download the pinned gallery-dl wheels for Python 3\.14\.6/,
   },
+  ...pythonFailures(),
 ];
+
+// The Python sidecars: what the bundled yt-dlp and the gallery-dl
+// interpreter report must each match a lock line, and every lock line must
+// be well formed and agree with the pins.
+function pythonFailures() {
+  const lock = (f) => join(f.scripts, "python-sidecar-sources.lock");
+  const editLock = (edit) => (f) => write(lock(f), edit(fixtureLock()));
+  const report = (options) => (f) => write(join(f.root, "yt-dlp-report"), ytDlpReport(options));
+  const python = (options) => (f) => write(join(f.root, "python-report"), pythonReport(options));
+  return [
+    { name: "a missing Python source lock", tweak: (f) => rmSync(lock(f)), pattern: /python-sidecar-sources\.lock is missing/ },
+    {
+      name: "a lock line with too few fields",
+      tweak: editLock((text) => `${text}yt-dlp package idna 1.0\n`),
+      pattern: /line \d+ is not <set> <kind> <name> <version> <sha256> <https url>: yt-dlp package idna 1\.0/,
+    },
+    {
+      name: "a lock line of an unknown kind",
+      tweak: editLock((text) => `${text}gallery-dl build x 1 ${"a".repeat(64)} https://example.invalid/x\n`),
+      pattern: /is not <set> <kind>/,
+    },
+    {
+      name: "a lock line over plain http",
+      tweak: editLock((text) => text.replace("https://example.invalid/mutagen", "http://example.invalid/mutagen")),
+      pattern: /is not <set> <kind>.*mutagen/,
+    },
+    {
+      name: "a build path that leaves the folder",
+      tweak: editLock((text) => text.replace("bundle/requirements/macos.txt", "bundle/../../macos.txt")),
+      pattern: /is not <set> <kind>.*\.\.\/\.\.\/macos\.txt/,
+    },
+    {
+      name: "a lock line listed twice",
+      tweak: editLock((text) => `${text}${text.split("\n").find((line) => line.includes(" mutagen "))}\n`),
+      pattern: /lists yt-dlp mutagen 1\.0 twice/,
+    },
+    {
+      name: "a lock that describes another yt-dlp binary",
+      tweak: editLock((text) => text.replace("yt-dlp_macos 2026.01.02", "yt-dlp_macos 2026.01.01")),
+      pattern: /does not describe the pinned yt-dlp_macos 2026\.01\.02/,
+    },
+    {
+      name: "a missing bundled yt-dlp",
+      tweak: (f) => rmSync(join(f.binDir, `yt-dlp-${TARGET}`)),
+      pattern: /yt-dlp-aarch64-apple-darwin is missing/,
+    },
+    {
+      name: "a bundled yt-dlp that is not the pinned binary",
+      tweak: (f) => write(join(f.binDir, `yt-dlp-${TARGET}`), `${ytDlpStub}# changed\n`, 0o755),
+      pattern: /yt-dlp-aarch64-apple-darwin is not the pinned yt-dlp_macos 2026\.01\.02/,
+    },
+    {
+      name: "a yt-dlp that reports nothing",
+      tweak: (f) => write(join(f.root, "yt-dlp-report"), ""),
+      pattern: /does not report its version and build commit/,
+    },
+    { name: "a yt-dlp that reports another version", tweak: report({ version: "2026.01.01" }), pattern: /reports yt-dlp 2026\.01\.01, not 2026\.01\.02/ },
+    { name: "a yt-dlp built from another commit", tweak: report({ commit: "def5678" }), pattern: /build files are not from commit def5678/ },
+    {
+      name: "yt-dlp build files from two commits",
+      tweak: editLock((text) => text.replace(`build.yml ${YT_DLP_COMMIT}`, `build.yml abc1234${"6".repeat(33)}`)),
+      pattern: /build files are not from commit abc12345/,
+    },
+    { name: "a yt-dlp on an unlisted Python", tweak: report({ python: "3.13.0" }), pattern: /yt-dlp runs Python 3\.13\.0, which .* does not list as python runtime cpython 3\.13\.0/ },
+    { name: "a yt-dlp on an unlisted OpenSSL", tweak: report({ openssl: "3.0.0" }), pattern: /yt-dlp runs OpenSSL 3\.0\.0/ },
+    {
+      name: "a yt-dlp library the lock does not list",
+      tweak: report({ libraries: "Cryptodome-3.0, curl_cffi-0.1, mutagen-1.0, secretstorage-3.3.3, sqlite3-3.50.4" }),
+      pattern: /yt-dlp bundles secretstorage 3\.3\.3, which python-sidecar-sources\.lock does not list as yt-dlp package secretstorage 3\.3\.3/,
+    },
+    {
+      name: "a yt-dlp library at another version",
+      tweak: report({ libraries: "Cryptodome-3.1, curl_cffi-0.1, mutagen-1.0, sqlite3-3.50.4" }),
+      pattern: /yt-dlp bundles Cryptodome 3\.1, .* as yt-dlp package pycryptodomex 3\.1/,
+    },
+    {
+      name: "a yt-dlp on an unlisted SQLite",
+      tweak: report({ libraries: "Cryptodome-3.0, curl_cffi-0.1, mutagen-1.0, sqlite3-3.51.0" }),
+      pattern: /yt-dlp runs SQLite 3\.51\.0/,
+    },
+    {
+      name: "a yt-dlp library list it cannot read",
+      tweak: report({ libraries: "mutagen" }),
+      pattern: /cannot read the yt-dlp optional library "mutagen"/,
+    },
+    {
+      name: "a lock without the PyInstaller yt-dlp was frozen with",
+      tweak: editLock((text) => text.split("\n").filter((line) => !line.includes(" pyinstaller ")).join("\n")),
+      pattern: /does not list the PyInstaller yt-dlp_macos was frozen with/,
+    },
+    {
+      name: "a yt-dlp package upstream's requirements do not pin",
+      tweak: editLock((text) =>
+        text.replace(`mutagen 1.0 ${payloads.mutagen.sha}`, `mutagen 1.0 ${payloads.requests.sha}`)),
+      pattern: /upstream's yt-dlp requirements do not pin mutagen 1\.0 with SHA-256/,
+    },
+    {
+      name: "a lock without upstream's requirement files",
+      tweak: editLock((text) => text.split("\n").filter((line) => !line.includes("macos.txt")).join("\n")),
+      pattern: /lists none of upstream's bundle\/requirements files/,
+    },
+    {
+      name: "gallery-dl requirements the lock does not list",
+      tweak: (f) =>
+        write(
+          join(f.scripts, "gallery-dl-macos-requirements.txt"),
+          "gallery-dl==1.0 \\\n    --hash=sha256:00\nrequests==2.0 \\\n    --hash=sha256:11\nidna==3.0 \\\n    --hash=sha256:22\n",
+        ),
+      pattern: /gallery-dl-macos-requirements\.txt and python-sidecar-sources\.lock freeze different packages/,
+    },
+    {
+      name: "a gallery-dl interpreter that is not GALLERY_DL_PYTHON",
+      tweak: python({ cpython: "3.14.7" }),
+      pattern: /is Python 3\.14\.7, not GALLERY_DL_PYTHON 3\.14\.6/,
+    },
+    {
+      name: "a gallery-dl interpreter on an unlisted OpenSSL",
+      tweak: python({ openssl: "4.1.0" }),
+      pattern: /gallery-dl's Python carries openssl 4\.1\.0/,
+    },
+  ];
+}
 
 for (const { name, tweak, env, pattern } of failures) {
   test(`stops on ${name}`, needsMac, (t) => {
@@ -462,14 +783,4 @@ test("the real source pins match the bundled versions", () => {
     assert.match(realPin(name), /^[0-9a-f]{64}$/, `${name} is a lowercase SHA-256`);
   }
   assert.match(realPin("YT_DLP_VERSION"), /^\d{4}\.\d{2}\.\d{2}(\.\d+)?$/);
-});
-
-test("the recipe lister refuses what it cannot vouch for", () => {
-  const lister = collector.match(/<<'RUBY'\n([\s\S]*?)\nRUBY\n/)?.[1];
-  assert.ok(lister, "the collector embeds its recipe lister");
-  assert.match(lister, /unless formula\.pkg_version\.to_s == keg_version/, "the recipe must be for the keg's version");
-  assert.match(lister, /abort\([^\n]*has no SHA-256"\) if sum\.nil\?/, "every download must carry a checksum");
-  assert.match(lister, /formula\.stable or abort/, "a recipe without a stable source is refused");
-  assert.match(lister, /patches\.select\(&:external\?\)/, "external patches are collected");
-  assert.match(lister, /next if resource\.name\.match\?\(\/\\Atest\\b\/\)/, "only test resources are skipped");
 });

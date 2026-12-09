@@ -23,7 +23,9 @@ FFmpeg and ffprobe 7.1.6 (macOS, Apple Silicon)
 gallery-dl 1.32.19
   License: GPL-2.0. Goop builds the macOS program from the released source
   with PyInstaller, using scripts/build-gallery-dl-macos.sh in Goop's
-  repository.
+  repository. The release's source bundle also holds the source of the
+  Python runtime and libraries frozen into it and of every package it was
+  built with.
   Source: https://files.pythonhosted.org/packages/1a/71/f233d60f40e37381f33590907f0884da453e46963112fb22f352dc1def26/gallery_dl-1.32.19.tar.gz
 
 Ghostscript 10.08.0
@@ -47,7 +49,10 @@ yt-dlp 2026.10.26 (macOS standalone build, yt-dlp_macos)
   Unlicense, but the PyInstaller-bundled executable Goop ships includes
   GPL-3.0-or-later code, so the combined program is GPL-3.0-or-later.
   Goop does not modify it. The licenses of the components it bundles are in
-  yt-dlp-THIRD_PARTY_LICENSES.txt in this folder.
+  yt-dlp-THIRD_PARTY_LICENSES.txt in this folder. The release's source
+  bundle also holds upstream's build workflow for it and the source of the
+  Python runtime and libraries frozen into it and of every package it was
+  built with.
   Source: https://github.com/yt-dlp/yt-dlp/archive/refs/tags/2026.10.26.tar.gz
 
 Written offer

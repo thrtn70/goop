@@ -62,6 +62,8 @@ run_step "download helper" ./scripts/fetch-with-retry.test.sh
 run_step "tesseract build"   node --test scripts/tesseract-build.test.mjs
 run_step "ffmpeg build"      node --test scripts/ffmpeg-build.test.mjs
 run_step "sidecar sources"   node --test scripts/sidecar-sources.test.mjs
+run_step "recipe lister"     node --test scripts/sidecar-recipe-lister.test.mjs
+run_step "Python sidecar sources" node --test scripts/python-sidecar-sources.test.mjs
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   run_step "macOS baselines" node --test --test-concurrency=1 scripts/performance-baseline.test.mjs scripts/startup-baseline.test.mjs

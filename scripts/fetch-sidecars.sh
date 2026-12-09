@@ -225,6 +225,10 @@ case "$TARGET" in
       ensure_reviewed_brew_formula "$formula"
     done
     "$(git rev-parse --show-toplevel)/scripts/build-ffmpeg-macos.sh"
+    # The build downloads its source archives in its own process, so the
+    # prune at the end would drop them from the audit cache. BUILD-INFO
+    # lists exactly the archives this build used.
+    keep_downloads_recorded_in "$(git rev-parse --show-toplevel)/.ffmpeg-deps/BUILD-INFO"
     # The bundled licence notice for the libraries in this build must be the
     # one its pinned sources print, so a pin bump cannot ship stale notices.
     FFMPEG_NOTICES="$(mktemp)"

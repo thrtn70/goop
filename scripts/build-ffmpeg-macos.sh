@@ -154,16 +154,24 @@ script ${SCRIPT_SHA256}"
 
 BINARIES=(bin/ffmpeg bin/ffprobe)
 
-# stale_report prints one line for each reason the prefix cannot be reused,
-# and nothing when it can.
-stale_report() {
+# The build record: what the build was made from, then the SHA-256 of each
+# program. It is written only after both programs pass validate_programs, so
+# a record vouches for exactly the programs that passed.
+record() {
+  local file
+  printf '%s\n' "${BUILD_INFO}"
+  for file in "${BINARIES[@]}"; do
+    printf '%s %s\n' "${file#bin/}" "$(shasum -a 256 "${PREFIX}/${file}" | awk '{print $1}')"
+  done
+}
+
+# prefix_report prints one line for each way the programs and kept sources
+# fall short of this checkout's pins and floor, and nothing when they do not.
+prefix_report() {
   local file minos entry archive digest
-  for file in "${BINARIES[@]}" BUILD-INFO; do
+  for file in "${BINARIES[@]}"; do
     [ -e "${PREFIX}/${file}" ] || echo "${file}: missing"
   done
-  if [ -f "${PREFIX}/BUILD-INFO" ] && [ "$(cat "${PREFIX}/BUILD-INFO")" != "${BUILD_INFO}" ]; then
-    echo "BUILD-INFO: built from other pins, floor or script"
-  fi
   for entry in "${SOURCES[@]}"; do
     archive="$(field "${entry}" 3)"
     if [ ! -f "${PREFIX}/sources/${archive}" ]; then
@@ -187,6 +195,45 @@ stale_report() {
     otool -L "${PREFIX}/${file}" | tail -n +2 | awk '{print $1}' \
       | grep -vE '^(/usr/lib/|/System/Library/)' | sed "s|^|${file}: links |" || true
   done
+}
+
+# validate_programs prints one line for each way ffmpeg and ffprobe are not
+# the programs Goop needs, and nothing when they are.
+validate_programs() {
+  local name reported encoders encoder filters protocols
+  for name in ffmpeg ffprobe; do
+    reported="$("${PREFIX}/bin/${name}" -hide_banner -version 2>&1 | awk 'NR == 1 { print $1, $2, $3 }' || true)"
+    [ "${reported}" = "${name} version ${FFMPEG_VERSION}" ] ||
+      echo "bin/${name}: reports '${reported}', not ${name} version ${FFMPEG_VERSION}"
+  done
+  # Captured before grep -q reads them: grep -q stops at its first match, and
+  # under pipefail the SIGPIPE that cuts ffmpeg off would fail the check.
+  encoders="$("${PREFIX}/bin/ffmpeg" -hide_banner -encoders 2>/dev/null || true)"
+  for encoder in "${REQUIRED_ENCODERS[@]}"; do
+    grep -qw -- "${encoder}" <<<"${encoders}" || echo "bin/ffmpeg: lacks the ${encoder} encoder"
+  done
+  filters="$("${PREFIX}/bin/ffmpeg" -hide_banner -filters 2>/dev/null || true)"
+  grep -qw subtitles <<<"${filters}" || echo "bin/ffmpeg: lacks the subtitles filter"
+  protocols="$("${PREFIX}/bin/ffmpeg" -hide_banner -protocols 2>/dev/null || true)"
+  grep -qw https <<<"${protocols}" || echo "bin/ffmpeg: lacks the https protocol"
+}
+
+# stale_report prints one line for each reason the prefix cannot be reused,
+# and nothing when it can.
+stale_report() {
+  local file whole=1
+  prefix_report || return 1
+  for file in "${BINARIES[@]}"; do
+    [ -f "${PREFIX}/${file}" ] || whole=0
+  done
+  if [ ! -f "${PREFIX}/BUILD-INFO" ]; then
+    echo "BUILD-INFO: missing"
+  elif [ "${whole}" -eq 1 ] && [ "$(cat "${PREFIX}/BUILD-INFO")" != "$(record)" ]; then
+    echo "BUILD-INFO: built from other pins, floor or script, or the programs changed since"
+  fi
+  if [ "${whole}" -eq 1 ]; then
+    validate_programs
+  fi
 }
 
 show_report() {
@@ -357,33 +404,16 @@ run make -j"${JOBS}"
 run make install
 cd "${REPO_ROOT}"
 
-printf '%s\n' "${BUILD_INFO}" > "${PREFIX}/BUILD-INFO"
-
-stale="$(stale_report)" || {
+stale="$(prefix_report)" || {
   echo "[ffmpeg] otool could not read the build in ${PREFIX}" >&2
   exit 1
 }
-if [ -n "${stale}" ]; then
+problems="$(validate_programs)"
+if [ -n "${stale}${problems}" ]; then
   echo "[ffmpeg] the build just made is not what was asked for:" >&2
-  show_report "${stale}"
+  show_report "$(printf '%s\n%s\n' "${stale}" "${problems}" | sed '/^$/d')"
   exit 1
 fi
-reported="$("${PREFIX}/bin/ffmpeg" -hide_banner -version 2>&1 | awk 'NR == 1 { print $3 }' || true)"
-[ "${reported}" = "${FFMPEG_VERSION}" ] || {
-  echo "[ffmpeg] the build reports '${reported}', not ${FFMPEG_VERSION}" >&2
-  exit 1
-}
-encoders="$("${PREFIX}/bin/ffmpeg" -hide_banner -encoders)"
-for encoder in "${REQUIRED_ENCODERS[@]}"; do
-  grep -qw -- "${encoder}" <<<"${encoders}" || { echo "[ffmpeg] the build lacks the ${encoder} encoder" >&2; exit 1; }
-done
-# Captured before grep -q reads them, as with the encoders: grep -q stops at
-# its first match, and under pipefail the SIGPIPE that cuts ffmpeg off would
-# fail the check.
-filters="$("${PREFIX}/bin/ffmpeg" -hide_banner -filters)"
-grep -qw subtitles <<<"${filters}" \
-  || { echo "[ffmpeg] the build lacks the subtitles filter" >&2; exit 1; }
-protocols="$("${PREFIX}/bin/ffmpeg" -hide_banner -protocols)"
-grep -qw https <<<"${protocols}" \
-  || { echo "[ffmpeg] the build lacks the https protocol" >&2; exit 1; }
+record > "${PREFIX}/BUILD-INFO.partial"
+mv "${PREFIX}/BUILD-INFO.partial" "${PREFIX}/BUILD-INFO"
 echo "[ffmpeg] ffmpeg ${FFMPEG_VERSION} built for macOS ${MACOS_FLOOR} at ${PREFIX}."
