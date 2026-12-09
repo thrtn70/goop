@@ -448,6 +448,16 @@ test("both quality gates run the yt-dlp runtime checker and pin tests", () => {
   }
 });
 
+test("the hosted audit runs every suite the local gate runs", () => {
+  // The local gate is a git hook and can be skipped; a suite only it runs is
+  // a check nobody is made to pass.
+  const prePush = readFileSync(new URL("./pre-push.sh", import.meta.url), "utf8");
+  const suites = [...new Set(prePush.match(/scripts\/[\w.-]+\.test\.(?:mjs|sh)/g))];
+  assert.ok(suites.length > 20, "pre-push.sh lists its suites");
+  const missing = suites.filter((suite) => !auditWorkflow.includes(suite));
+  assert.deepEqual(missing, [], "suites pre-push.sh runs that audit.yml never does");
+});
+
 test("a manual rehearsal builds the signed package but can never publish", () => {
   const triggers = workflow.split("\npermissions:", 1)[0];
   assert.match(triggers, /^on:\n {2}push:\n {4}tags: \["v\*"\]\n(?: {2}#.*\n)* {2}workflow_dispatch:$/m);

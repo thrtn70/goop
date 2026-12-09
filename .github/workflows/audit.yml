@@ -186,12 +186,18 @@ jobs:
       - run: node --test scripts/check-yt-dlp-runtime.test.mjs
       - run: node --test scripts/sidecar-provenance.test.mjs
       - run: node --test scripts/sidecar-licences.test.mjs
+      - run: node --test scripts/gallery-dl-notice.test.mjs
       - run: node --test scripts/startup-fonts.test.mjs
       - run: node --test scripts/desktop-preview.test.mjs
       - run: node --test scripts/video-hardware-contract.test.mjs
       - run: node --test scripts/npm-audit-gate.test.mjs
       - run: node --test scripts/sidecar-download-cache.test.mjs
       - run: node --test scripts/sidecar-sources.test.mjs
+      - run: node --test scripts/python-sidecar-sources.test.mjs
+      - run: node --test scripts/pyinstaller-member.test.mjs
+      - run: node --test scripts/gallery-dl-runtime-report.test.mjs
+      # Skips without Homebrew; it still checks the lister's own source.
+      - run: node --test scripts/sidecar-recipe-lister.test.mjs
       - run: npm run build
 
   legal:

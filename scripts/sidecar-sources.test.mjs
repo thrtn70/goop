@@ -18,6 +18,7 @@ import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { pyinstallerArchive } from "./fixtures/pyinstaller-archive.mjs";
+import { sectionHeading } from "./gallery-dl-notice.mjs";
 
 // scripts/collect-sidecar-sources.sh gathers the complete corresponding source
 // of every macOS sidecar into the tar release.yml publishes beside the
@@ -96,6 +97,53 @@ const impersonateTar = (cmake = impersonateCmake()) =>
   payload(sourceTar("curl-impersonate-c0ffee", { "CMakeLists.txt": cmake, "patches/curl.patch": "fixture patch\n" }));
 const nativePayloads = { ...nativeLibs, "curl-impersonate": impersonateTar() };
 
+// yt-dlp-ejs 0.1 bundles two npm packages into the solver yt-dlp_macos
+// carries. The solver's header names each, the sdist's package-lock.json pins
+// each npm tarball by sha512, and the lock lists that tarball and the
+// package's upstream source archive.
+const jsPackages = [
+  ["astring", "1.0.0"],
+  ["meriyah", "2.0.0"],
+];
+const jsPayloads = Object.fromEntries(
+  jsPackages.flatMap(([name, version]) => [
+    [`js-${name}`, payload(`fixture ${name} ${version} npm tarball\n`)],
+    [`js-source-${name}`, payload(`fixture ${name} ${version} tag archive\n`)],
+  ]),
+);
+const npmUrl = (name, version) => `https://example.invalid/npm/${name}/-/${name}-${version}.tgz`;
+const sha512 = (body) => `sha512-${createHash("sha512").update(body).digest("base64")}`;
+const ejsLockfile = () =>
+  JSON.stringify(
+    {
+      name: "yt-dlp-ejs",
+      lockfileVersion: 3,
+      packages: {
+        "": { name: "yt-dlp-ejs" },
+        ...Object.fromEntries(
+          jsPackages.map(([name, version]) => [
+            `node_modules/${name}`,
+            { version, resolved: npmUrl(name, version), integrity: sha512(jsPayloads[`js-${name}`].body), dev: true },
+          ]),
+        ),
+      },
+    },
+    null,
+    2,
+  );
+const solverBundle = (packages = jsPackages) =>
+  [
+    "/*!",
+    " * SPDX-License-Identifier: Unlicense",
+    " *",
+    " * Bundled Dependencies:",
+    " *",
+    ...packages.flatMap(([name, version]) => [" * ---", ` * Name: ${name}`, ` * Version: ${version}`, " * License: MIT", " *"]),
+    " */",
+    'var jsc=function(){"use strict"}();',
+    "",
+  ].join("\n");
+
 const basePayloads = Object.fromEntries([
   ...[
     "tesseract",
@@ -111,8 +159,6 @@ const basePayloads = Object.fromEntries([
     "pyinstaller",
     "pycryptodomex",
     "mutagen",
-    "requests",
-    "cpython-3.14.6",
     "cpython-3.14.7",
     "openssl",
     "sqlite",
@@ -120,7 +166,14 @@ const basePayloads = Object.fromEntries([
     "zstd",
     "xz",
   ].map((name) => [name, payload(`fixture ${name} payload\n`)]),
+  // The two sources the fixture gallery-dl notice quotes.
+  ["requests", payload(sourceTar("requests-2.0", { LICENSE: "Apache License\r\n", NOTICE: "Requests\n" }))],
+  ["cpython-3.14.6", payload(sourceTar("Python-3.14.6", { LICENSE: "PSF License\n" }))],
   ["curl-cffi", payload(sourceTar("curl_cffi-0.1", { "scripts/build.py": `__version__ = "${IMPERSONATE}"\n` }))],
+  [
+    "yt-dlp-ejs",
+    payload(sourceTar("yt_dlp_ejs-0.1", { "package.json": '{"name":"yt-dlp-ejs"}\n', "package-lock.json": ejsLockfile() })),
+  ],
 ]);
 
 // The Python packages of the fixture lock: set, name, version, file name.
@@ -129,6 +182,7 @@ const pythonPackages = [
   ["yt-dlp", "pycryptodomex", "3.0", "pycryptodomex-3.0.tar.gz"],
   ["yt-dlp", "curl-cffi", "0.1", "curl_cffi-0.1.tar.gz"],
   ["yt-dlp", "mutagen", "1.0", "mutagen-1.0.tar.gz"],
+  ["yt-dlp", "yt-dlp-ejs", "0.1", "yt_dlp_ejs-0.1.tar.gz"],
   ["gallery-dl", "requests", "2.0", "requests-2.0.tar.gz"],
 ];
 // Upstream's requirement file pins each yt-dlp package with its hashes, the
@@ -137,7 +191,12 @@ const upstreamRequirements = pythonPackages
   .filter(([set]) => set === "yt-dlp")
   .map(([, name, version]) => `${name}==${version} \\\n    --hash=sha256:${"0".repeat(64)} \\\n    --hash=sha256:${basePayloads[name].sha}\n`)
   .join("");
-const payloads = { ...basePayloads, ...nativePayloads, "yt-dlp-requirements": payload(upstreamRequirements) };
+const payloads = {
+  ...basePayloads,
+  ...nativePayloads,
+  ...jsPayloads,
+  "yt-dlp-requirements": payload(upstreamRequirements),
+};
 
 // The bundled yt-dlp stand-in: it prints the -v report the test supplies,
 // on stderr, and exits 2 the way yt-dlp does without a URL. Behind the script
@@ -145,7 +204,8 @@ const payloads = { ...basePayloads, ...nativePayloads, "yt-dlp-requirements": pa
 // native module naming the curl-impersonate and curl it links.
 const wrapperModule = (release = IMPERSONATE, curl = "8.1.0") =>
   `\0\0libcurl/${curl}-IMPERSONATE BoringSSL zlib/1.0 curl-impersonate/${release}\0\0`;
-const ytDlpProgram = (members = { "curl_cffi/_wrapper.abi3.so": wrapperModule() }) =>
+const SOLVER = "yt_dlp_ejs/yt/solver/lib.min.js";
+const ytDlpProgram = (members = { "curl_cffi/_wrapper.abi3.so": wrapperModule(), [SOLVER]: solverBundle() }) =>
   Buffer.concat([
     Buffer.from('#!/bin/sh\ncat "$STUB_YT_DLP_REPORT" >&2\nexit 2\n'),
     members ? pyinstallerArchive({ "yt_dlp/__init__.pyc": "fixture", ...members }) : Buffer.alloc(0),
@@ -157,7 +217,7 @@ const ytDlpReport = ({
   commit = YT_DLP_COMMIT.slice(0, 9),
   python = "3.14.7",
   openssl = "3.5.7",
-  libraries = "Cryptodome-3.0, curl_cffi-0.1, mutagen-1.0, sqlite3-3.50.4",
+  libraries = "Cryptodome-3.0, curl_cffi-0.1, mutagen-1.0, sqlite3-3.50.4, yt_dlp_ejs-0.1",
 } = {}) =>
   [
     "[debug] Command-line config: ['-v', '--ignore-config', '--no-update', '--no-cache-dir']",
@@ -182,6 +242,27 @@ const pythonReport = ({ cpython = "3.14.6", openssl = "3.5.7", xz = "5.2.3" } = 
     "",
   ].join("\n");
 
+// The gallery-dl notice, and the map that ties each of its sections to the
+// fixture's Requests and Python sources.
+const noticeSections = [
+  ["Python", "PSF-2.0", [{ archive: "Python-3.14.6.tar.xz", member: "Python-3.14.6/LICENSE" }], "PSF License\n"],
+  [
+    "requests",
+    "Apache-2.0",
+    [
+      { archive: "requests-2.0.tar.gz", member: "requests-2.0/NOTICE" },
+      { archive: "requests-2.0.tar.gz", member: "requests-2.0/LICENSE" },
+    ],
+    "Requests\n\nApache License\n",
+  ],
+].map(([name, spdx, texts, body]) => ({ name, spdx, url: `https://example.invalid/${name}`, texts, body }));
+const noticeMap = (sections = noticeSections) => ({
+  header: "THIRD-PARTY LICENSES\n",
+  sections: sections.map(({ body, ...section }) => ({ ...section, sha256: sha256(body) })),
+});
+const galleryNotice = (sections = noticeSections) =>
+  `THIRD-PARTY LICENSES\n${sections.map((section) => sectionHeading(section) + section.body).join("")}`;
+
 function fixtureLock({ ytDlp = ytDlpStub, impersonate = nativePayloads["curl-impersonate"] } = {}) {
   const line = (...fields) => fields.join(" ");
   return [
@@ -200,6 +281,11 @@ function fixtureLock({ ytDlp = ytDlpStub, impersonate = nativePayloads["curl-imp
     line("yt-dlp", "native", "zlib", "1.0", payloads["native-zlib"].sha, "https://example.invalid/zlib-1.0.tar.gz"),
     line("yt-dlp", "native-build", ".github/workflows/build-and-test.yaml", "f".repeat(40), payloads["native-build"].sha,
       "https://example.invalid/build-and-test.yaml"),
+    ...jsPackages.flatMap(([name, version]) => [
+      line("yt-dlp", "js", name, version, payloads[`js-${name}`].sha, npmUrl(name, version)),
+      line("yt-dlp", "js-source", name, version, payloads[`js-source-${name}`].sha,
+        `https://example.invalid/${name}/archive/refs/tags/v${version}.tar.gz`),
+    ]),
     line("python", "runtime", "cpython", "3.14.6", payloads["cpython-3.14.6"].sha, "https://example.invalid/Python-3.14.6.tar.xz"),
     line("python", "runtime", "cpython", "3.14.7", payloads["cpython-3.14.7"].sha, "https://example.invalid/Python-3.14.7.tar.xz"),
     line("python", "runtime", "openssl", "3.5.7", payloads.openssl.sha, "https://example.invalid/openssl-3.5.7.tar.gz"),
@@ -314,6 +400,7 @@ function setup(tweak = () => {}) {
     "pyinstaller-member.mjs",
     "gallery-dl-runtime-report.mjs",
     "check-gallery-dl-runtime.mjs",
+    "gallery-dl-notice.mjs",
   ]) {
     copyFileSync(join(scriptsDir, name), join(scripts, name));
   }
@@ -345,6 +432,8 @@ function setup(tweak = () => {}) {
     "gallery-dl==1.0 \\\n    --hash=sha256:00\nrequests==2.0 \\\n    --hash=sha256:11\n",
   );
   write(join(scripts, "python-sidecar-sources.lock"), fixtureLock());
+  write(join(scripts, "gallery-dl-notice.json"), JSON.stringify(noticeMap(), null, 2));
+  write(join(repo, "src-tauri", "licenses", "gallery-dl-THIRD_PARTY_LICENSES.txt"), galleryNotice());
   write(join(binDir, `yt-dlp-${TARGET}`), ytDlpStub, 0o755);
   write(join(root, "yt-dlp-report"), ytDlpReport());
   write(join(root, "python-report"), pythonReport());
@@ -496,6 +585,11 @@ test("collects every sidecar source into one verified tar without the network", 
     "yt-dlp/native/zlib/zlib-1.0.tar.gz",
     "yt-dlp/native/curl_cffi/.github/workflows/build-and-test.yaml",
     "yt-dlp/native/BUILD.txt",
+    "yt-dlp/packages/yt_dlp_ejs-0.1.tar.gz",
+    "yt-dlp/js/astring/astring-1.0.0.tgz",
+    "yt-dlp/js/astring/v1.0.0.tar.gz",
+    "yt-dlp/js/meriyah/meriyah-2.0.0.tgz",
+    "yt-dlp/js/meriyah/v2.0.0.tar.gz",
     "gallery-dl/gallery_dl-1.0.tar.gz",
     "gallery-dl/packages/requests-2.0.tar.gz",
     "gallery-dl/build-gallery-dl-macos.sh",
@@ -537,6 +631,7 @@ test("collects every sidecar source into one verified tar without the network", 
   assert.equal(readFileSync(join(bundle, "yt-dlp/packages/mutagen-1.0.tar.gz"), "utf8"), payloads.mutagen.body);
   assert.equal(readFileSync(join(bundle, "python/zstd-1.5.7.tar.gz"), "utf8"), payloads.zstd.body);
   assert.equal(readFileSync(join(bundle, "yt-dlp/native/zlib/zlib-1.0.tar.gz"), "utf8"), payloads["native-zlib"].body);
+  assert.equal(readFileSync(join(bundle, "yt-dlp/js/meriyah/v2.0.0.tar.gz"), "utf8"), payloads["js-source-meriyah"].body);
   const buildNotes = readFileSync(join(bundle, "yt-dlp/native/BUILD.txt"), "utf8");
   assert.match(buildNotes, /^curl-impersonate 9\.9\.9,/);
   assert.match(buildNotes, /unpack\s+curl-impersonate\/c0ffee\.tar\.gz/);
@@ -790,8 +885,88 @@ function pythonFailures() {
       pattern: /lists curl_cffi's native sources, but yt-dlp does not bundle curl_cffi/,
     },
   ];
+  const withoutLines = (...needles) => (text) =>
+    text.split("\n").filter((line) => !needles.some((needle) => line.includes(needle))).join("\n");
+  const curlOnly = { "curl_cffi/_wrapper.abi3.so": wrapperModule() };
+  const jsFailures = [
+    {
+      name: "a solver package the lock leaves out",
+      tweak: editLock(withoutLines(" js meriyah ", " js-source meriyah ")),
+      pattern: /yt-dlp's EJS solver bundles astring 1\.0\.0, meriyah 2\.0\.0, but python-sidecar-sources\.lock lists yt-dlp js astring 1\.0\.0/,
+    },
+    {
+      name: "a solver package at another version",
+      tweak: ytDlp(ytDlpProgram({ ...curlOnly, [SOLVER]: solverBundle([["astring", "1.0.1"], ["meriyah", "2.0.0"]]) })),
+      pattern: /yt-dlp's EJS solver bundles astring 1\.0\.1, meriyah 2\.0\.0, but/,
+    },
+    {
+      name: "a solver package without its upstream source",
+      tweak: editLock(withoutLines(" js-source meriyah ")),
+      pattern: /yt-dlp js-source lines are not the source of its yt-dlp js packages/,
+    },
+    {
+      name: "an npm tarball the EJS lockfile does not pin",
+      tweak: editLock((text) =>
+        text.replace(`js astring 1.0.0 ${payloads["js-astring"].sha}`, `js astring 1.0.0 ${payloads["js-source-astring"].sha}`)),
+      pattern: /yt-dlp-ejs 0\.1's package-lock\.json does not pin astring 1\.0\.0 from https:\/\/example\.invalid\/npm\/astring\/-\/astring-1\.0\.0\.tgz with that tarball's sha512/,
+    },
+    {
+      name: "an npm tarball from another URL than the EJS lockfile resolves",
+      tweak: editLock((text) => text.replace("npm/meriyah/-/meriyah-2.0.0.tgz", "mirror/meriyah-2.0.0.tgz")),
+      pattern: /does not pin meriyah 2\.0\.0 from https:\/\/example\.invalid\/mirror\/meriyah-2\.0\.0\.tgz/,
+    },
+    {
+      name: "solver JavaScript for a lock without yt-dlp-ejs",
+      tweak: (f) => {
+        editLock(withoutLines(" package yt-dlp-ejs "))(f);
+        report({ libraries: "Cryptodome-3.0, curl_cffi-0.1, mutagen-1.0, sqlite3-3.50.4" })(f);
+      },
+      pattern: /lists the EJS solver's JavaScript packages, but not the yt-dlp-ejs that bundles them/,
+    },
+    {
+      name: "a yt-dlp without the EJS solver",
+      tweak: ytDlp(ytDlpProgram(curlOnly)),
+      pattern: /cannot read the EJS solver's JavaScript from yt-dlp-aarch64-apple-darwin/,
+    },
+    {
+      name: "an EJS solver that names no bundled packages",
+      tweak: ytDlp(ytDlpProgram({ ...curlOnly, [SOLVER]: "var jsc=0;\n" })),
+      pattern: /yt-dlp's EJS solver does not name the JavaScript packages it bundles/,
+    },
+  ];
+  // A gallery-dl notice and map edited by EDIT(sections).
+  const notice = (edit) => (f) => {
+    const sections = edit(structuredClone(noticeSections));
+    write(join(f.scripts, "gallery-dl-notice.json"), JSON.stringify(noticeMap(sections), null, 2));
+    write(join(f.repo, "src-tauri", "licenses", "gallery-dl-THIRD_PARTY_LICENSES.txt"), galleryNotice(sections));
+  };
+  const noticeFailures = [
+    {
+      name: "a gallery-dl notice that lost a section's text",
+      tweak: (f) =>
+        write(join(f.repo, "src-tauri", "licenses", "gallery-dl-THIRD_PARTY_LICENSES.txt"), galleryNotice().replace("Requests\n\n", "")),
+      pattern: /requests: the text under its heading is not the pinned text[\s\S]*gallery-dl-THIRD_PARTY_LICENSES\.txt is not the licence texts of gallery-dl's pinned sources/,
+    },
+    {
+      name: "a gallery-dl notice whose text its sources do not give",
+      tweak: notice((sections) => sections.map((s) => (s.name === "requests" ? { ...s, body: "Requests\n\nApache Licence\n" } : s))),
+      pattern: /the notice is not the text the map's archives give/,
+    },
+    {
+      name: "a gallery-dl notice quoting an archive the bundle does not stage",
+      tweak: notice((sections) => [...sections, { ...sections[1], name: "idna", texts: [{ archive: "idna-3.0.tar.gz", member: "idna-3.0/LICENSE" }] }]),
+      pattern: /idna-3\.0\.tar\.gz is in none of/,
+    },
+    {
+      name: "a gallery-dl notice quoting a member its archive lacks",
+      tweak: notice((sections) => sections.map((s) => (s.name === "requests" ? { ...s, texts: [{ archive: "requests-2.0.tar.gz", member: "requests-2.0/COPYING" }] } : s))),
+      pattern: /requests-2\.0\.tar\.gz does not hold requests-2\.0\/COPYING/,
+    },
+  ];
   return [
     ...nativeFailures,
+    ...jsFailures,
+    ...noticeFailures,
     { name: "a missing Python source lock", tweak: (f) => rmSync(lock(f)), pattern: /python-sidecar-sources\.lock is missing/ },
     {
       name: "a lock line with too few fields",

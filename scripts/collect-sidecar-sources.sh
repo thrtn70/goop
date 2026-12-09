@@ -31,7 +31,9 @@
 #                 source of the native engine curl_cffi links in (native/):
 #                 the curl-impersonate release curl_cffi's build.py names,
 #                 every library its CMakeLists.txt pins, and curl_cffi's
-#                 wheel build workflow
+#                 wheel build workflow; and for each npm package yt-dlp-ejs
+#                 bundles into its solver (js/<package>/), the npm tarball
+#                 and the upstream source archive of that release
 #   python/       the CPython releases frozen into both programs, and the
 #                 OpenSSL, SQLite, mpdecimal, xz and zstd releases built
 #                 into them
@@ -183,6 +185,7 @@ read_lock() {
       if (NF < 6 || $5 !~ /^[0-9a-f]{64}$/ || $6 !~ /^https:\/\// ||
           (combo != "yt-dlp binary" && combo != "yt-dlp build" && combo != "yt-dlp package" &&
            combo != "yt-dlp native" && combo != "yt-dlp native-build" &&
+           combo != "yt-dlp js" && combo != "yt-dlp js-source" &&
            combo != "gallery-dl package" && combo != "python runtime") ||
           $3 !~ /^[A-Za-z0-9_.][A-Za-z0-9_.\/-]*$/ || $3 ~ /(^|\/)\.\.(\/|$)/) {
         printf "python-sidecar-sources.lock line %d is not <set> <kind> <name> <version> <sha256> <https url>: %s\n", NR, $0 > "/dev/stderr"
@@ -212,13 +215,13 @@ lock_has() {
 }
 
 # Where fetch_lock puts a lock line of KIND, NAME and URL inside DIR: a build
-# file keeps its upstream path, a native source goes in a folder named after
-# it, and everything else is named after its URL.
+# file keeps its upstream path, a native or JavaScript source goes in a folder
+# named after it, and everything else is named after its URL.
 lock_dest() {
   local kind="$1" name="$2" url="$3" dir="$4"
   case "$kind" in
     build | native-build) printf '%s\n' "$dir/$name" ;;
-    native) printf '%s\n' "$dir/$name/$(url_basename "$url")" ;;
+    native | js | js-source) printf '%s\n' "$dir/$name/$(url_basename "$url")" ;;
     *) printf '%s\n' "$dir/$(url_basename "$url")" ;;
   esac
 }
@@ -336,6 +339,51 @@ collect_yt_dlp() {
   elif [ -n "$(lock_pairs yt-dlp native)$(lock_pairs yt-dlp native-build)" ]; then
     die "python-sidecar-sources.lock lists curl_cffi's native sources, but yt-dlp does not bundle curl_cffi"
   fi
+  collect_yt_dlp_js "$bin" "$dir"
+}
+
+# yt-dlp-ejs builds its YouTube challenge solver with npm packages bundled in
+# (lib.min.js). The solver's header names each package and version; the lock
+# must list exactly those as yt-dlp js (npm's tarball) and yt-dlp js-source
+# (the upstream release's source archive), and each tarball must be the one
+# the yt-dlp-ejs sdist's package-lock.json pins by sha512.
+collect_yt_dlp_js() {
+  local bin="$1" dir="$2" ejs bundled listed sdist name version url
+  ejs="$(lock_pairs yt-dlp package | awk '$1 == "yt-dlp-ejs" { print $2 }')"
+  if [ -z "$ejs" ]; then
+    [ -z "$(lock_pairs yt-dlp js)$(lock_pairs yt-dlp js-source)" ] ||
+      die "python-sidecar-sources.lock lists the EJS solver's JavaScript packages, but not the yt-dlp-ejs that bundles them"
+    return 0
+  fi
+  node "$SCRIPTS/pyinstaller-member.mjs" "$bin" yt_dlp_ejs/yt/solver/lib.min.js "$WORK/ejs-solver.js" ||
+    die "cannot read the EJS solver's JavaScript from $(basename "$bin")"
+  bundled="$(awk '
+    /\*\// { exit }
+    /^ \* Name: / { name = $3 }
+    /^ \* Version: / && name != "" { print name, $3; name = "" }
+  ' "$WORK/ejs-solver.js" | LC_ALL=C sort)"
+  [ -n "$bundled" ] || die "yt-dlp's EJS solver does not name the JavaScript packages it bundles"
+  listed="$(lock_pairs yt-dlp js)"
+  [ "$bundled" = "$listed" ] ||
+    die "yt-dlp's EJS solver bundles $(printf '%s\n' "$bundled" | paste -sd, - | sed 's/,/, /g'), but python-sidecar-sources.lock lists yt-dlp js $(printf '%s\n' "${listed:-nothing}" | paste -sd, - | sed 's/,/, /g')"
+  [ "$(lock_pairs yt-dlp js-source)" = "$listed" ] ||
+    die "python-sidecar-sources.lock's yt-dlp js-source lines are not the source of its yt-dlp js packages"
+
+  fetch_lock yt-dlp js "$dir/js"
+  fetch_lock yt-dlp js-source "$dir/js"
+  sdist="$(lock_dest package yt-dlp-ejs "$(lock_url yt-dlp package yt-dlp-ejs "$ejs")" "$dir/packages")"
+  archive_member "$sdist" package-lock.json > "$WORK/ejs-package-lock.json"
+  while read -r name version url; do
+    # shellcheck disable=SC2016 # JavaScript, not shell
+    node -e '
+      const [lockfile, tarball, name, version, url] = process.argv.slice(1);
+      const fs = require("node:fs");
+      const entry = JSON.parse(fs.readFileSync(lockfile, "utf8")).packages?.[`node_modules/${name}`] ?? {};
+      const integrity = `sha512-${require("node:crypto").createHash("sha512").update(fs.readFileSync(tarball)).digest("base64")}`;
+      process.exit(entry.version === version && entry.resolved === url && entry.integrity === integrity ? 0 : 1);
+    ' "$WORK/ejs-package-lock.json" "$(lock_dest js "$name" "$url" "$dir/js")" "$name" "$version" "$url" ||
+      die "yt-dlp-ejs $ejs's package-lock.json does not pin $name $version from $url with that tarball's sha512"
+  done < <(awk '$1 == "yt-dlp" && $2 == "js" { print $3, $4, $6 }' "$WORK/lock")
 }
 
 # The one entry of tar ARCHIVE at PATH below its top folder, on stdout.
@@ -469,6 +517,16 @@ collect_gallery_dl() {
 # The source of the Python runtimes and the libraries built into them.
 collect_python() {
   fetch_lock python runtime "$STAGE/python"
+}
+
+# The gallery-dl notice the app carries must be, byte for byte, the licence
+# texts gallery-dl-notice.json cuts from the gallery-dl package and Python
+# runtime sources just staged (see gallery-dl-notice.mjs).
+check_gallery_dl_notice() {
+  node "$SCRIPTS/gallery-dl-notice.mjs" --check --map "$SCRIPTS/gallery-dl-notice.json" \
+    --notice "$REPO_ROOT/src-tauri/licenses/gallery-dl-THIRD_PARTY_LICENSES.txt" \
+    --sources "$STAGE/gallery-dl/packages" --sources "$STAGE/python" ||
+    die "gallery-dl-THIRD_PARTY_LICENSES.txt is not the licence texts of gallery-dl's pinned sources"
 }
 
 # "formula/version" of the one installed keg whose PATH (a path inside the
@@ -625,7 +683,10 @@ yt-dlp/      yt-dlp: the source release of the bundled version. The bundled
              release curl_cffi names (with its patches, Makefile and build
              workflow), every library that release's CMakeLists.txt pins
              (curl, BoringSSL, nghttp2, ngtcp2, nghttp3, c-ares, brotli,
-             zlib, zstd), and curl_cffi's wheel build workflow.
+             zlib, zstd), and curl_cffi's wheel build workflow. js/ holds,
+             for each npm package yt-dlp-ejs bundles into its YouTube
+             challenge solver (astring, meriyah), npm's release tarball
+             and the upstream source archive at its release tag.
 python/      The CPython releases frozen into gallery-dl and yt-dlp, and the
              OpenSSL, SQLite, mpdecimal, xz and zstd releases built into
              those Python runtimes.
@@ -651,6 +712,7 @@ read_lock
 collect_yt_dlp
 collect_gallery_dl
 collect_python
+check_gallery_dl_notice
 collect_homebrew
 collect_goop
 write_readme

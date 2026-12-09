@@ -267,6 +267,9 @@ case "$TARGET" in
     }
     "$(git rev-parse --show-toplevel)/scripts/build-tesseract-macos.sh"
     TESS_PREFIX="$(git rev-parse --show-toplevel)/.tesseract-deps"
+    # Same as FFmpeg above: the build downloads the Tesseract archive in its
+    # own process, and its BUILD-INFO records that archive's digest.
+    keep_downloads_recorded_in "$(git rev-parse --show-toplevel)/.tesseract-deps/BUILD-INFO"
     TESS_ACTUAL_VERSION="$("$TESS_PREFIX/bin/tesseract" --version 2>&1 | awk 'NR == 1 { print $2 }')"
     [ "$TESS_ACTUAL_VERSION" = "$MACOS_TESSERACT_VERSION" ] || {
       echo "::error::Tesseract version drift: expected $MACOS_TESSERACT_VERSION, got $TESS_ACTUAL_VERSION" >&2

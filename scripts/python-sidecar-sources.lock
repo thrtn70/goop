@@ -27,6 +27,12 @@
 #                     a curl_cffi file the released wheel was built with, at
 #                     the commit of curl_cffi's release tag (name = path in
 #                     curl_cffi's repository, version = full commit)
+#   yt-dlp js         an npm package yt-dlp-ejs bundles into the challenge
+#                     solver yt-dlp_macos carries (the solver's lib.min.js
+#                     header names each); the npm tarball the yt-dlp-ejs
+#                     sdist's package-lock.json pins by sha512
+#   yt-dlp js-source  the upstream source archive of each yt-dlp js release,
+#                     at its release tag
 #   gallery-dl package
 #                     the source release of every package in
 #                     gallery-dl-macos-requirements.txt except gallery-dl
@@ -79,6 +85,10 @@ yt-dlp native ngtcp2 1.20.0 871ec97ad86803cf312901b0c393b0ee70163e25a87c9b2894d1
 yt-dlp native zlib 1.3.1 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
 yt-dlp native zstd 1.5.7 eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3 https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
 yt-dlp native-build .github/workflows/build-and-test.yaml ae03f3702678b76a2500746e1a5a7ccd1d7f6302 7ce431663b11eae8ae70c18dec5abfdbad5d4b01d4b830323ae9f9ce40a3dd73 https://raw.githubusercontent.com/lexiforest/curl_cffi/ae03f3702678b76a2500746e1a5a7ccd1d7f6302/.github/workflows/build-and-test.yaml
+yt-dlp js astring 1.9.0 422cca9707aca293e85eb54fdbbc5a0a167ad415236a325ff342e720e67afb49 https://registry.npmjs.org/astring/-/astring-1.9.0.tgz
+yt-dlp js meriyah 6.1.4 c0f105d9fb01bb48c76ea6ee382e6099277b95e3f351fb99b67ddfb79d6088b8 https://registry.npmjs.org/meriyah/-/meriyah-6.1.4.tgz
+yt-dlp js-source astring 1.9.0 dae80ff54c154215c607f99b7f52292e38844a20b07d3654dbda6c3fba804284 https://github.com/davidbonnet/astring/archive/refs/tags/v1.9.0.tar.gz
+yt-dlp js-source meriyah 6.1.4 047ad1407d17df3aa78ea4f3d97c2f7953fcb9399e9cec8c2cc91a35a932a630 https://github.com/meriyah/meriyah/archive/refs/tags/v6.1.4.tar.gz
 
 gallery-dl package altgraph 0.17.5 c87b395dd12fabde9c99573a9749d67da8d29ef9de0125c7f536699b4a9bc9e7 https://files.pythonhosted.org/packages/7e/f8/97fdf103f38fed6792a1601dbc16cc8aac56e7459a9fff08c812d8ae177a/altgraph-0.17.5.tar.gz
 gallery-dl package certifi 2026.10.23 a9895e6e2758b371e0545e321a3a8fd1fcfd9829ada8824a936dfb16aaaf36cd https://files.pythonhosted.org/packages/fd/11/b524cbd9bbdaca58608e4cf4053fd463417549e1959fa8d3aa18319f9555/certifi-2026.10.23.tar.gz
