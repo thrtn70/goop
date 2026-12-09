@@ -23,9 +23,10 @@ FFmpeg and ffprobe 7.1.6 (macOS, Apple Silicon)
 gallery-dl 1.32.19
   License: GPL-2.0. Goop builds the macOS program from the released source
   with PyInstaller, using scripts/build-gallery-dl-macos.sh in Goop's
-  repository. The release's source bundle also holds the source of the
-  Python runtime and libraries frozen into it and of every package it was
-  built with.
+  repository. The licenses of the components frozen into it are in
+  gallery-dl-THIRD_PARTY_LICENSES.txt in this folder. The release's source
+  bundle also holds the source of the Python runtime and libraries frozen
+  into it and of every package it was built with.
   Source: https://files.pythonhosted.org/packages/1a/71/f233d60f40e37381f33590907f0884da453e46963112fb22f352dc1def26/gallery_dl-1.32.19.tar.gz
 
 Ghostscript 10.08.0

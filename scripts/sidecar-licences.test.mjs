@@ -25,7 +25,11 @@ const entry = (heading) => {
 };
 
 test("the desktop bundle maps every license text and notice", () => {
-  assert.deepEqual(CHECKOUT_NOTICES, ["licenses/SIDECAR-SOURCES.txt", "licenses/ffmpeg-THIRD_PARTY_LICENSES.txt"]);
+  assert.deepEqual(CHECKOUT_NOTICES, [
+    "licenses/SIDECAR-SOURCES.txt",
+    "licenses/ffmpeg-THIRD_PARTY_LICENSES.txt",
+    "licenses/gallery-dl-THIRD_PARTY_LICENSES.txt",
+  ]);
   for (const resource of [...Object.keys(LICENCE_TEXTS), ...CHECKOUT_NOTICES]) {
     assert.equal(config.bundle.resources[resource], resource);
   }
@@ -84,6 +88,35 @@ test("the gallery-dl entry matches the version macOS actually builds", () => {
   assert.ok(built, "gallery-dl-macos-requirements.txt pins gallery-dl");
   assert.equal(pin("GALLERY_DL_VERSION").replace(/^v/, ""), built);
   assert.match(entry(`gallery-dl ${built}`), new RegExp(`/gallery_dl-${built.replaceAll(".", "\\.")}\\.tar\\.gz$`, "m"));
+  assert.match(entry(`gallery-dl ${built}`), /gallery-dl-THIRD_PARTY_LICENSES\.txt/);
+});
+
+test("the gallery-dl notice carries a license for each component the lock says is frozen in", () => {
+  const galleryNotice = read("src-tauri/licenses/gallery-dl-THIRD_PARTY_LICENSES.txt");
+  const rule = "-".repeat(80);
+  const lines = galleryNotice.split("\n");
+  // Each component is headed "Name | SPDX" between two rules, then its URL.
+  const headings = lines.flatMap((line, i) =>
+    lines[i - 1] === rule && / \| \S/.test(line) && lines[i + 1]?.startsWith("URL: https://") && lines[i + 2] === rule
+      ? [line.slice(0, line.indexOf(" | ")).toLowerCase()]
+      : [],
+  );
+  // Packages PyInstaller only runs while freezing: none of their code is in
+  // the program.
+  const buildOnly = new Set(["altgraph", "macholib", "pyinstaller-hooks-contrib"]);
+  const heading = { cpython: "python", xz: "liblzma (xz utils)", pyinstaller: "pyinstaller bootloader and runtime" };
+  const frozen = read("scripts/python-sidecar-sources.lock")
+    .split("\n")
+    .map((line) => line.split(" "))
+    .filter(([owner, kind]) => (owner === "gallery-dl" && kind === "package") || (owner === "python" && kind === "runtime"))
+    .map(([, , name]) => name)
+    .filter((name) => !buildOnly.has(name));
+  assert.ok(frozen.length >= 10, "the lock lists gallery-dl's frozen packages and Python runtime");
+  for (const name of new Set(frozen)) {
+    assert.ok(headings.includes(heading[name] ?? name), `gallery-dl-THIRD_PARTY_LICENSES.txt has a license for ${name}`);
+  }
+  assert.match(galleryNotice, /GPL-2\.0\.txt in this folder/);
+  assert.match(galleryNotice, /Bootloader Exception/);
 });
 
 test("the Ghostscript, MuPDF and Tesseract entries link the source of the pinned version", () => {

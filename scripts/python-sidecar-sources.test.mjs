@@ -15,7 +15,15 @@ const fetchSidecars = read("fetch-sidecars.sh");
 const requirements = read("gallery-dl-macos-requirements.txt");
 const release = read("../.github/workflows/release.yml");
 
-const KINDS = new Set(["yt-dlp binary", "yt-dlp build", "yt-dlp package", "gallery-dl package", "python runtime"]);
+const KINDS = new Set([
+  "yt-dlp binary",
+  "yt-dlp build",
+  "yt-dlp package",
+  "yt-dlp native",
+  "yt-dlp native-build",
+  "gallery-dl package",
+  "python runtime",
+]);
 const lock = read("python-sidecar-sources.lock")
   .split("\n")
   .filter((line) => line.trim() && !line.trimStart().startsWith("#"))
@@ -76,6 +84,25 @@ test("the yt-dlp packages include the freezer and the libraries yt-dlp reports",
   const names = linesOf("yt-dlp", "package").map(({ name }) => name);
   for (const name of ["pyinstaller", "pycryptodomex", "mutagen", "curl-cffi", "brotli", "websockets", "certifi"]) {
     assert.ok(names.includes(name), `${name} is listed`);
+  }
+});
+
+test("curl_cffi's native engine is one curl-impersonate release, its pinned libraries and its wheel build", () => {
+  const curlCffi = linesOf("yt-dlp", "package").filter(({ name }) => name === "curl-cffi");
+  assert.equal(curlCffi.length, 1, "one curl_cffi");
+  const native = linesOf("yt-dlp", "native");
+  const releases = native.filter(({ name }) => name === "curl-impersonate");
+  assert.equal(releases.length, 1, "one curl-impersonate release");
+  assert.match(releases[0].url, /^https:\/\/github\.com\/lexiforest\/curl-impersonate\/archive\/[0-9a-f]{40}\.tar\.gz$/,
+    "curl-impersonate is fetched at its release commit");
+  for (const name of ["curl", "boringssl", "nghttp2", "ngtcp2", "nghttp3", "cares", "brotli", "zlib", "zstd"]) {
+    assert.ok(native.some((entry) => entry.name === name), `${name} is listed`);
+  }
+  const builds = linesOf("yt-dlp", "native-build");
+  assert.ok(builds.length > 0, "curl_cffi's wheel build workflow is listed");
+  for (const { name, version, url } of builds) {
+    assert.match(version, /^[0-9a-f]{40}$/, `${name} is pinned to a commit`);
+    assert.equal(url, `https://raw.githubusercontent.com/lexiforest/curl_cffi/${version}/${name}`, `${name} is fetched at its commit`);
   }
 });
 

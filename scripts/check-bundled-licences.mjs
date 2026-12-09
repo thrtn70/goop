@@ -28,6 +28,7 @@ export const LICENCE_TEXTS = Object.freeze({
 export const CHECKOUT_NOTICES = Object.freeze([
   "licenses/SIDECAR-SOURCES.txt",
   "licenses/ffmpeg-THIRD_PARTY_LICENSES.txt",
+  "licenses/gallery-dl-THIRD_PARTY_LICENSES.txt",
 ]);
 const CHECKOUT_RESOURCES = fileURLToPath(new URL("../src-tauri/", import.meta.url));
 

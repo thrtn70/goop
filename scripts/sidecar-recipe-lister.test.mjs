@@ -109,3 +109,25 @@ for (const { name, recipe, version = "1.2", pattern } of [
     if (/does not load/.test(pattern.source)) assert.equal(result.stdout, "", "nothing is listed for an unloadable recipe");
   });
 }
+
+// libb2 0.98.1's recipe as its keg keeps it in .brew: historical metadata
+// (no_autobump! with a reason current Homebrew only accepts from an
+// installed keg) and an external libtool patch. Only the class name differs.
+const libb2Recipe = readFileSync(join(scriptsDir, "fixtures", "libb2-0.98.1.rb"), "utf8").replace("class Libb2 <", "class Goopfixture <");
+
+test("the real Homebrew lists a keg recipe written with historical metadata", needsBrew, () => {
+  const result = runLister(libb2Recipe, "0.98.1");
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split("\n"), [
+    ["formula", "goopfixture", "0.98.1"].join("\t"),
+    ["source", "goopfixture", "53626fddce753c454a3fea581cbbc7fe9bbcf0bc70416d48fdbbf5d87ef6c72e",
+      "https://github.com/BLAKE2/libb2/releases/download/v0.98.1/libb2-0.98.1.tar.gz"].join("\t"),
+    ["patch", "goopfixture", "35acd6aebc19843f1a2b3a63e880baceb0f5278ab1ace661e57a502d9d78c93c",
+      "https://raw.githubusercontent.com/Homebrew/formula-patches/03cf8088210822aa2c1ab544ed58ea04c897d9c4/libtool/configure-big_sur.diff"].join("\t"),
+  ]);
+});
+
+test("the recipe lister loads a keg recipe as installed metadata", () => {
+  const lister = collector.match(/<<'RUBY'\n([\s\S]*?)\nRUBY\n/)[1];
+  assert.match(lister, /Formulary\.from_contents\(name, path, path\.read, from_metadata: true\)/);
+});

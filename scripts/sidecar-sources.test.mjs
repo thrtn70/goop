@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { pyinstallerArchive } from "./fixtures/pyinstaller-archive.mjs";
 
 // scripts/collect-sidecar-sources.sh gathers the complete corresponding source
 // of every macOS sidecar into the tar release.yml publishes beside the
@@ -52,11 +53,51 @@ function run(cmd, args, options) {
   return result.stdout;
 }
 
+// A gzipped tar of FILES (path -> text) below one TOP folder, laid out the
+// way a source release is.
+const tarCache = mkdtempSync(join(tmpdir(), "goop-sidecar-tar-"));
+process.on("exit", () => rmSync(tarCache, { recursive: true, force: true }));
+function sourceTar(top, files) {
+  const dir = mkdtempSync(join(tarCache, "src-"));
+  for (const [path, body] of Object.entries(files)) write(join(dir, top, path), body);
+  run("tar", ["-czf", join(dir, "out.tar.gz"), "-C", dir, top], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+  return readFileSync(join(dir, "out.tar.gz"));
+}
+
 // Every payload the collector downloads, keyed by a short name. Each is served
 // from GOOP_SIDECAR_CACHE under its SHA-256, the way CI restores the cache.
 const payload = (body) => ({ body, sha: sha256(body) });
-const basePayloads = Object.fromEntries(
+
+// curl_cffi 0.1 names curl-impersonate 9.9.9 in scripts/build.py, and that
+// release's CMakeLists.txt pins curl and zlib by SHA-256.
+const IMPERSONATE = "9.9.9";
+const nativeLibs = {
+  "native-curl": payload("fixture curl source\n"),
+  "native-zlib": payload("fixture zlib source\n"),
+  "native-build": payload("name: build curl_cffi wheels\n"),
+};
+const impersonateCmake = ({
+  curl = "curl-8_1_0",
+  zlib = "1.0",
+  extra = "",
+} = {}) =>
   [
+    'cmake_minimum_required(VERSION 3.20)',
+    `set(ZLIB_VERSION "${zlib}")`,
+    `set(ZLIB_URL_HASH "SHA256=${nativeLibs["native-zlib"].sha}")`,
+    `set(CURL_VERSION "${curl}")`,
+    `set(CURL_URL_HASH "SHA256=${nativeLibs["native-curl"].sha}")`,
+    'set(ZLIB_URL "https://example.invalid/zlib-${ZLIB_VERSION}.tar.gz")',
+    'set(CURL_URL "https://example.invalid/${CURL_VERSION}.tar.gz")',
+    extra,
+    "",
+  ].join("\n");
+const impersonateTar = (cmake = impersonateCmake()) =>
+  payload(sourceTar("curl-impersonate-c0ffee", { "CMakeLists.txt": cmake, "patches/curl.patch": "fixture patch\n" }));
+const nativePayloads = { ...nativeLibs, "curl-impersonate": impersonateTar() };
+
+const basePayloads = Object.fromEntries([
+  ...[
     "tesseract",
     "yt-dlp",
     "gallery-dl",
@@ -69,7 +110,6 @@ const basePayloads = Object.fromEntries(
     "yt-dlp-workflow",
     "pyinstaller",
     "pycryptodomex",
-    "curl-cffi",
     "mutagen",
     "requests",
     "cpython-3.14.6",
@@ -78,8 +118,10 @@ const basePayloads = Object.fromEntries(
     "sqlite",
     "mpdecimal",
     "zstd",
+    "xz",
   ].map((name) => [name, payload(`fixture ${name} payload\n`)]),
-);
+  ["curl-cffi", payload(sourceTar("curl_cffi-0.1", { "scripts/build.py": `__version__ = "${IMPERSONATE}"\n` }))],
+]);
 
 // The Python packages of the fixture lock: set, name, version, file name.
 const pythonPackages = [
@@ -95,11 +137,20 @@ const upstreamRequirements = pythonPackages
   .filter(([set]) => set === "yt-dlp")
   .map(([, name, version]) => `${name}==${version} \\\n    --hash=sha256:${"0".repeat(64)} \\\n    --hash=sha256:${basePayloads[name].sha}\n`)
   .join("");
-const payloads = { ...basePayloads, "yt-dlp-requirements": payload(upstreamRequirements) };
+const payloads = { ...basePayloads, ...nativePayloads, "yt-dlp-requirements": payload(upstreamRequirements) };
 
 // The bundled yt-dlp stand-in: it prints the -v report the test supplies,
-// on stderr, and exits 2 the way yt-dlp does without a URL.
-const ytDlpStub = '#!/bin/sh\ncat "$STUB_YT_DLP_REPORT" >&2\nexit 2\n';
+// on stderr, and exits 2 the way yt-dlp does without a URL. Behind the script
+// sits the PyInstaller archive a one-file build carries, with curl_cffi's
+// native module naming the curl-impersonate and curl it links.
+const wrapperModule = (release = IMPERSONATE, curl = "8.1.0") =>
+  `\0\0libcurl/${curl}-IMPERSONATE BoringSSL zlib/1.0 curl-impersonate/${release}\0\0`;
+const ytDlpProgram = (members = { "curl_cffi/_wrapper.abi3.so": wrapperModule() }) =>
+  Buffer.concat([
+    Buffer.from('#!/bin/sh\ncat "$STUB_YT_DLP_REPORT" >&2\nexit 2\n'),
+    members ? pyinstallerArchive({ "yt_dlp/__init__.pyc": "fixture", ...members }) : Buffer.alloc(0),
+  ]);
+const ytDlpStub = ytDlpProgram();
 const YT_DLP_COMMIT = `abc1234${"5".repeat(33)}`;
 const ytDlpReport = ({
   version = "2026.01.02",
@@ -116,15 +167,26 @@ const ytDlpReport = ({
     "",
   ].join("\n");
 
-// What the gallery-dl interpreter reports about its runtime.
-const pythonReport = ({ cpython = "3.14.6", openssl = "3.5.7" } = {}) =>
-  `cpython ${cpython}\nopenssl ${openssl}\nsqlite 3.50.4\nmpdecimal 4.0.1\nzstd 1.5.7\n`;
+// What the bundled gallery-dl reports about the Python frozen into it.
+const pythonReport = ({ cpython = "3.14.6", openssl = "3.5.7", xz = "5.2.3" } = {}) =>
+  [
+    "[gallery-dl][debug] Version 1.0 - Executable (None)",
+    ...[
+      ["cpython", cpython],
+      ["openssl", openssl],
+      ["sqlite", "3.50.4"],
+      ["mpdecimal", "4.0.1"],
+      ["zstd", "1.5.7"],
+      ["xz", xz],
+    ].map(([name, version]) => `[goop-probe][debug] runtime ${name} ${version}`),
+    "",
+  ].join("\n");
 
-function fixtureLock() {
+function fixtureLock({ ytDlp = ytDlpStub, impersonate = nativePayloads["curl-impersonate"] } = {}) {
   const line = (...fields) => fields.join(" ");
   return [
     "# fixture lock",
-    line("yt-dlp", "binary", "yt-dlp_macos", "2026.01.02", sha256(ytDlpStub), "https://example.invalid/yt-dlp_macos"),
+    line("yt-dlp", "binary", "yt-dlp_macos", "2026.01.02", sha256(ytDlp), "https://example.invalid/yt-dlp_macos"),
     "",
     line("yt-dlp", "build", ".github/workflows/build.yml", YT_DLP_COMMIT, payloads["yt-dlp-workflow"].sha,
       "https://example.invalid/build.yml"),
@@ -132,6 +194,12 @@ function fixtureLock() {
       "https://example.invalid/macos.txt"),
     ...pythonPackages.map(([set, name, version, file]) =>
       line(set, "package", name, version, payloads[name].sha, `https://example.invalid/${file}`)),
+    line("yt-dlp", "native", "curl-impersonate", IMPERSONATE, impersonate.sha,
+      "https://example.invalid/curl-impersonate/archive/c0ffee.tar.gz"),
+    line("yt-dlp", "native", "curl", "curl-8_1_0", payloads["native-curl"].sha, "https://example.invalid/curl-8_1_0.tar.gz"),
+    line("yt-dlp", "native", "zlib", "1.0", payloads["native-zlib"].sha, "https://example.invalid/zlib-1.0.tar.gz"),
+    line("yt-dlp", "native-build", ".github/workflows/build-and-test.yaml", "f".repeat(40), payloads["native-build"].sha,
+      "https://example.invalid/build-and-test.yaml"),
     line("python", "runtime", "cpython", "3.14.6", payloads["cpython-3.14.6"].sha, "https://example.invalid/Python-3.14.6.tar.xz"),
     line("python", "runtime", "cpython", "3.14.7", payloads["cpython-3.14.7"].sha, "https://example.invalid/Python-3.14.7.tar.xz"),
     line("python", "runtime", "openssl", "3.5.7", payloads.openssl.sha, "https://example.invalid/openssl-3.5.7.tar.gz"),
@@ -139,6 +207,7 @@ function fixtureLock() {
     line("python", "runtime", "mpdecimal", "4.0.1", payloads.mpdecimal.sha, "https://example.invalid/mpdecimal-4.0.1.tar.gz"),
     line("python", "runtime", "zstd", "1.5.7", payloads.zstd.sha, "https://dead.invalid/zstd-1.5.7.tar.gz",
       "https://example.invalid/zstd-1.5.7.tar.gz"),
+    line("python", "runtime", "xz", "5.2.3", payloads.xz.sha, "https://example.invalid/xz-5.2.3.tar.gz"),
     "",
   ].join("\n");
 }
@@ -205,11 +274,11 @@ const recipes = {
   ],
 };
 
-function fixturePins({ omit = [], duplicate = [] } = {}) {
+function fixturePins({ omit = [], duplicate = [], ytDlp = ytDlpStub } = {}) {
   const pins = {
     YT_DLP_VERSION: "2026.01.02",
     YT_DLP_SOURCE_SHA256: payloads["yt-dlp"].sha,
-    YT_DLP_MACOS_SHA256: sha256(ytDlpStub),
+    YT_DLP_MACOS_SHA256: sha256(ytDlp),
     GALLERY_DL_VERSION: "v1.0",
     GALLERY_DL_SOURCE_URL: "https://example.invalid/packages/gallery_dl-1.0.tar.gz",
     GALLERY_DL_SOURCE_SHA256: payloads["gallery-dl"].sha,
@@ -238,7 +307,14 @@ function setup(tweak = () => {}) {
   mkdirSync(log, { recursive: true });
 
   mkdirSync(scripts, { recursive: true });
-  for (const name of ["collect-sidecar-sources.sh", "fetch-with-retry.sh", "macos-deployment-target.mjs"]) {
+  for (const name of [
+    "collect-sidecar-sources.sh",
+    "fetch-with-retry.sh",
+    "macos-deployment-target.mjs",
+    "pyinstaller-member.mjs",
+    "gallery-dl-runtime-report.mjs",
+    "check-gallery-dl-runtime.mjs",
+  ]) {
     copyFileSync(join(scriptsDir, name), join(scripts, name));
   }
   chmodSync(join(scripts, "collect-sidecar-sources.sh"), 0o755);
@@ -272,6 +348,9 @@ function setup(tweak = () => {}) {
   write(join(binDir, `yt-dlp-${TARGET}`), ytDlpStub, 0o755);
   write(join(root, "yt-dlp-report"), ytDlpReport());
   write(join(root, "python-report"), pythonReport());
+  // The bundled gallery-dl runs in a scrubbed environment, so its report's
+  // path is baked in.
+  write(join(binDir, `gallery-dl-${TARGET}`), `#!/bin/sh\ncat "${join(root, "python-report")}" >&2\nexit 0\n`, 0o755);
 
   // The FFmpeg build fetch-sidecars.sh leaves behind, and the copies it bundled.
   const deps = join(repo, ".ffmpeg-deps");
@@ -332,7 +411,6 @@ function setup(tweak = () => {}) {
     join(stub, "python3"),
     [
       "#!/bin/sh",
-      `if [ "$1" = -I ]; then cat "${join(root, "python-report")}"; exit 0; fi`,
       `echo "$*" > "${join(log, "pip")}"`,
       'while [ "$#" -gt 0 ]; do [ "$1" = -d ] && dir="$2"; shift; done',
       'mkdir -p "$dir" && echo wheel > "$dir/fixture-1.0-py3-none-any.whl"',
@@ -413,6 +491,11 @@ test("collects every sidecar source into one verified tar without the network", 
     "yt-dlp/packages/pycryptodomex-3.0.tar.gz",
     "yt-dlp/packages/curl_cffi-0.1.tar.gz",
     "yt-dlp/packages/mutagen-1.0.tar.gz",
+    "yt-dlp/native/curl-impersonate/c0ffee.tar.gz",
+    "yt-dlp/native/curl/curl-8_1_0.tar.gz",
+    "yt-dlp/native/zlib/zlib-1.0.tar.gz",
+    "yt-dlp/native/curl_cffi/.github/workflows/build-and-test.yaml",
+    "yt-dlp/native/BUILD.txt",
     "gallery-dl/gallery_dl-1.0.tar.gz",
     "gallery-dl/packages/requests-2.0.tar.gz",
     "gallery-dl/build-gallery-dl-macos.sh",
@@ -432,6 +515,7 @@ test("collects every sidecar source into one verified tar without the network", 
     "python/sqlite-autoconf-3500400.tar.gz",
     "python/mpdecimal-4.0.1.tar.gz",
     "python/zstd-1.5.7.tar.gz",
+    "python/xz-5.2.3.tar.gz",
     "goop/scripts/collect-sidecar-sources.sh",
     "goop/scripts/python-sidecar-sources.lock",
     "goop/.github/workflows/release.yml",
@@ -452,6 +536,11 @@ test("collects every sidecar source into one verified tar without the network", 
   assert.equal(readFileSync(join(bundle, "homebrew/foo-3.0/foo-3.0.tar.gz"), "utf8"), payloads.foo.body);
   assert.equal(readFileSync(join(bundle, "yt-dlp/packages/mutagen-1.0.tar.gz"), "utf8"), payloads.mutagen.body);
   assert.equal(readFileSync(join(bundle, "python/zstd-1.5.7.tar.gz"), "utf8"), payloads.zstd.body);
+  assert.equal(readFileSync(join(bundle, "yt-dlp/native/zlib/zlib-1.0.tar.gz"), "utf8"), payloads["native-zlib"].body);
+  const buildNotes = readFileSync(join(bundle, "yt-dlp/native/BUILD.txt"), "utf8");
+  assert.match(buildNotes, /^curl-impersonate 9\.9\.9,/);
+  assert.match(buildNotes, /unpack\s+curl-impersonate\/c0ffee\.tar\.gz/);
+  assert.match(buildNotes, /-DCURL_IMPERSONATE_VERSION=9\.9\.9/);
   assert.match(readFileSync(join(bundle, "README.txt"), "utf8"), new RegExp(fixture.head));
 
   const sums = readFileSync(join(bundle, "SHA256SUMS"), "utf8").trim().split("\n");
@@ -486,7 +575,7 @@ test("each keg is the one the bundled copy was built in, not the newest", needsM
   rmSync(dirname(bundle), { recursive: true, force: true });
 });
 
-test("the wheels are for the running interpreter when GALLERY_DL_PYTHON is unset", needsMac, (t) => {
+test("the wheels follow the bundled gallery-dl's Python when GALLERY_DL_PYTHON is unset", needsMac, (t) => {
   const fixture = setup((f) => write(join(f.root, "python-report"), pythonReport({ cpython: "3.14.7" })));
   t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
   const result = collect(fixture, { GALLERY_DL_PYTHON: "" });
@@ -629,21 +718,80 @@ const failures = [
   {
     name: "a wheel download that fails",
     tweak: (f) =>
-      write(join(f.stub, "python3"), `#!/bin/sh\n[ "$1" = -I ] && { cat "${join(f.root, "python-report")}"; exit 0; }\nexit 1\n`, 0o755),
+      write(join(f.stub, "python3"), "#!/bin/sh\nexit 1\n", 0o755),
     pattern: /cannot download the pinned gallery-dl wheels for Python 3\.14\.6/,
   },
   ...pythonFailures(),
 ];
 
-// The Python sidecars: what the bundled yt-dlp and the gallery-dl
-// interpreter report must each match a lock line, and every lock line must
+// The Python sidecars: what the bundled yt-dlp and gallery-dl report must each match a lock line, and every lock line must
 // be well formed and agree with the pins.
 function pythonFailures() {
   const lock = (f) => join(f.scripts, "python-sidecar-sources.lock");
   const editLock = (edit) => (f) => write(lock(f), edit(fixtureLock()));
   const report = (options) => (f) => write(join(f.root, "yt-dlp-report"), ytDlpReport(options));
   const python = (options) => (f) => write(join(f.root, "python-report"), pythonReport(options));
+  // A bundled yt-dlp built otherwise, pinned and locked as the real one.
+  const ytDlp = (program) => (f) => {
+    write(join(f.binDir, `yt-dlp-${TARGET}`), program, 0o755);
+    write(lock(f), fixtureLock({ ytDlp: program }));
+    write(join(f.scripts, "fetch-sidecars.sh"), fixturePins({ ytDlp: program }));
+  };
+  // A curl-impersonate release whose CMakeLists.txt pins otherwise, locked.
+  const impersonate = (options) => (f) => {
+    const archive = impersonateTar(impersonateCmake(options));
+    write(join(f.cache, archive.sha), archive.body);
+    write(lock(f), fixtureLock({ impersonate: archive }));
+  };
+  const nativeFailures = [
+    {
+      name: "a curl_cffi that names another curl-impersonate release",
+      tweak: editLock((text) => text.replace(`native curl-impersonate ${IMPERSONATE}`, "native curl-impersonate 9.9.8")),
+      pattern: /curl_cffi 0\.1 links curl-impersonate 9\.9\.9, which python-sidecar-sources\.lock does not list/,
+    },
+    {
+      name: "a native library the release does not pin at that version",
+      tweak: editLock((text) => text.replace("native zlib 1.0", "native zlib 1.1")),
+      pattern: /yt-dlp native libraries are not the ones curl-impersonate 9\.9\.9's CMakeLists\.txt pins/,
+    },
+    {
+      name: "a native library the lock leaves out",
+      tweak: editLock((text) => text.split("\n").filter((line) => !line.includes(" native zlib ")).join("\n")),
+      pattern: /yt-dlp native libraries are not the ones/,
+    },
+    {
+      name: "a curl-impersonate release that downloads something unpinned",
+      tweak: impersonate({ extra: 'set(BROTLI_URL "https://example.invalid/brotli.tar.gz")' }),
+      pattern: /CMakeLists\.txt downloads BROTLI without a SHA-256/,
+    },
+    {
+      name: "a curl_cffi module built against another curl",
+      tweak: ytDlp(ytDlpProgram({ "curl_cffi/_wrapper.abi3.so": wrapperModule(IMPERSONATE, "8.0.0") })),
+      pattern: /curl_cffi module does not identify itself as libcurl\/8\.1\.0-IMPERSONATE/,
+    },
+    {
+      name: "a curl_cffi module from another curl-impersonate",
+      tweak: ytDlp(ytDlpProgram({ "curl_cffi/_wrapper.abi3.so": wrapperModule("9.9.8") })),
+      pattern: /curl_cffi module does not identify itself as curl-impersonate\/9\.9\.9/,
+    },
+    {
+      name: "a yt-dlp without its PyInstaller archive",
+      tweak: ytDlp(ytDlpProgram(null)),
+      pattern: /cannot read curl_cffi's native module from yt-dlp-aarch64-apple-darwin/,
+    },
+    {
+      name: "a lock without curl_cffi's build workflow",
+      tweak: editLock((text) => text.split("\n").filter((line) => !line.includes(" native-build ")).join("\n")),
+      pattern: /lists none of the files curl_cffi 0\.1 was built with/,
+    },
+    {
+      name: "native sources for a yt-dlp without curl_cffi",
+      tweak: report({ libraries: "Cryptodome-3.0, mutagen-1.0, sqlite3-3.50.4" }),
+      pattern: /lists curl_cffi's native sources, but yt-dlp does not bundle curl_cffi/,
+    },
+  ];
   return [
+    ...nativeFailures,
     { name: "a missing Python source lock", tweak: (f) => rmSync(lock(f)), pattern: /python-sidecar-sources\.lock is missing/ },
     {
       name: "a lock line with too few fields",
@@ -682,7 +830,7 @@ function pythonFailures() {
     },
     {
       name: "a bundled yt-dlp that is not the pinned binary",
-      tweak: (f) => write(join(f.binDir, `yt-dlp-${TARGET}`), `${ytDlpStub}# changed\n`, 0o755),
+      tweak: (f) => write(join(f.binDir, `yt-dlp-${TARGET}`), Buffer.concat([ytDlpStub, Buffer.from("# changed\n")]), 0o755),
       pattern: /yt-dlp-aarch64-apple-darwin is not the pinned yt-dlp_macos 2026\.01\.02/,
     },
     {
@@ -745,14 +893,29 @@ function pythonFailures() {
       pattern: /gallery-dl-macos-requirements\.txt and python-sidecar-sources\.lock freeze different packages/,
     },
     {
-      name: "a gallery-dl interpreter that is not GALLERY_DL_PYTHON",
+      name: "a bundled gallery-dl that froze another Python",
       tweak: python({ cpython: "3.14.7" }),
-      pattern: /is Python 3\.14\.7, not GALLERY_DL_PYTHON 3\.14\.6/,
+      pattern: /gallery-dl-aarch64-apple-darwin froze Python 3\.14\.7, not GALLERY_DL_PYTHON 3\.14\.6/,
     },
     {
-      name: "a gallery-dl interpreter on an unlisted OpenSSL",
+      name: "a bundled gallery-dl on an unlisted OpenSSL",
       tweak: python({ openssl: "4.1.0" }),
-      pattern: /gallery-dl's Python carries openssl 4\.1\.0/,
+      pattern: /gallery-dl's frozen Python carries openssl 4\.1\.0/,
+    },
+    {
+      name: "a bundled gallery-dl on an unlisted liblzma",
+      tweak: python({ xz: "5.8.3" }),
+      pattern: /gallery-dl's frozen Python carries xz 5\.8\.3/,
+    },
+    {
+      name: "no bundled gallery-dl",
+      tweak: (f) => rmSync(join(f.binDir, `gallery-dl-${TARGET}`)),
+      pattern: /gallery-dl-aarch64-apple-darwin is missing; run fetch-sidecars\.sh first/,
+    },
+    {
+      name: "a bundled gallery-dl that reports no runtime",
+      tweak: (f) => write(join(f.binDir, `gallery-dl-${TARGET}`), "#!/bin/sh\nexit 0\n", 0o755),
+      pattern: /gallery-dl-aarch64-apple-darwin cannot report the Python runtime frozen into it/,
     },
   ];
 }

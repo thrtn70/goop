@@ -165,12 +165,23 @@ record() {
   done
 }
 
+# is_program: PATH is a regular file that can be run, not a link to one.
+# fetch-sidecars.sh copies the programs, and a directory or link copies as
+# something other than what was checked.
+is_program() {
+  [ -f "$1" ] && [ -x "$1" ] && [ ! -L "$1" ]
+}
+
 # prefix_report prints one line for each way the programs and kept sources
 # fall short of this checkout's pins and floor, and nothing when they do not.
 prefix_report() {
   local file minos entry archive digest
   for file in "${BINARIES[@]}"; do
-    [ -e "${PREFIX}/${file}" ] || echo "${file}: missing"
+    if [ ! -e "${PREFIX}/${file}" ] && [ ! -L "${PREFIX}/${file}" ]; then
+      echo "${file}: missing"
+    elif ! is_program "${PREFIX}/${file}"; then
+      echo "${file}: not a regular executable file"
+    fi
   done
   for entry in "${SOURCES[@]}"; do
     archive="$(field "${entry}" 3)"
@@ -182,7 +193,7 @@ prefix_report() {
     fi
   done
   for file in "${BINARIES[@]}"; do
-    [ -f "${PREFIX}/${file}" ] || continue
+    is_program "${PREFIX}/${file}" || continue
     minos="$(otool -l "${PREFIX}/${file}" | awk '
       $1 == "cmd" { cmd = $2 }
       cmd == "LC_BUILD_VERSION" && $1 == "minos" { print $2; exit }
@@ -219,19 +230,19 @@ validate_programs() {
 }
 
 # stale_report prints one line for each reason the prefix cannot be reused,
-# and nothing when it can.
+# and nothing when it can. The programs are run only once the record vouches
+# for exactly these files.
 stale_report() {
   local file whole=1
   prefix_report || return 1
   for file in "${BINARIES[@]}"; do
-    [ -f "${PREFIX}/${file}" ] || whole=0
+    is_program "${PREFIX}/${file}" || whole=0
   done
   if [ ! -f "${PREFIX}/BUILD-INFO" ]; then
     echo "BUILD-INFO: missing"
   elif [ "${whole}" -eq 1 ] && [ "$(cat "${PREFIX}/BUILD-INFO")" != "$(record)" ]; then
     echo "BUILD-INFO: built from other pins, floor or script, or the programs changed since"
-  fi
-  if [ "${whole}" -eq 1 ]; then
+  elif [ "${whole}" -eq 1 ]; then
     validate_programs
   fi
 }

@@ -10,6 +10,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -375,13 +376,14 @@ test("an FFmpeg build that is not the one this checkout would make is rebuilt", 
   const major = Number(declaredFloor.split(".")[0]);
   const newer = `${major === 15 ? 26 : major + 1}.0`;
   const altered = fixtureArchives.map((e, i) => (i === 0 ? { ...e, body: "altered source\n" } : e));
-  const stale = (name, prefixOptions, pattern) =>
+  const stale = (name, prefixOptions, pattern, absent = null) =>
     t.test(name, () => {
       withRepo(declaring(declaredFloor), (root) => {
         const prefix = populatePrefix(root, typeof prefixOptions === "function" ? prefixOptions(root) : prefixOptions);
         const check = runBuild(root, ["--check"]);
         assert.equal(check.status, 1, check.log);
         assert.match(check.log, pattern);
+        if (absent) assert.doesNotMatch(check.log, absent);
         assert.equal(check.downloaded, false, "--check never downloads");
         const run = runBuild(root);
         assert.doesNotMatch(run.log, /reusing it/);
@@ -414,6 +416,32 @@ test("an FFmpeg build that is not the one this checkout would make is rebuilt", 
     "a program replaced after the record",
     { afterRecord: (prefix) => copyFileSync(join(prefix, "bin", "ffprobe"), join(prefix, "bin", "ffmpeg")) },
     /BUILD-INFO: built from other pins, floor or script, or the programs changed since/,
+    // A program the record does not vouch for is not run.
+    /reports 'ffprobe version/,
+  );
+  const replace = (name, make) => ({
+    afterRecord: (prefix) => {
+      rmSync(join(prefix, "bin", name));
+      make(join(prefix, "bin", name), prefix);
+    },
+  });
+  await stale(
+    "a directory in place of ffmpeg",
+    replace("ffmpeg", (path) => mkdirSync(path)),
+    /bin\/ffmpeg: not a regular executable file/,
+  );
+  await stale(
+    "an ffmpeg that cannot be run",
+    { afterRecord: (prefix) => chmodSync(join(prefix, "bin", "ffmpeg"), 0o644) },
+    /bin\/ffmpeg: not a regular executable file/,
+  );
+  await stale(
+    "a symbolic link in place of ffprobe",
+    replace("ffprobe", (path, prefix) => {
+      copyFileSync(join(prefix, "bin", "ffmpeg"), join(prefix, "ffprobe-elsewhere"));
+      symlinkSync(join(prefix, "ffprobe-elsewhere"), path);
+    }),
+    /bin\/ffprobe: not a regular executable file/,
   );
 });
 

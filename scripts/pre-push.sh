@@ -54,6 +54,7 @@ run_step "PERF-02 contracts" node --test scripts/responsiveness-baseline.test.mj
 run_step "release workflow"  node --test scripts/release-workflow.test.mjs
 run_step "HEIC stack floor"  node --test scripts/heif-deps.test.mjs
 run_step "gallery-dl runtime check" node --test scripts/check-gallery-dl-runtime.test.mjs
+run_step "gallery-dl runtime report" node --test scripts/gallery-dl-runtime-report.test.mjs
 run_step "yt-dlp runtime check" node --test scripts/check-yt-dlp-runtime.test.mjs
 run_step "sidecar provenance" node --test scripts/sidecar-provenance.test.mjs
 run_step "sidecar licences" node --test scripts/sidecar-licences.test.mjs
@@ -64,6 +65,7 @@ run_step "ffmpeg build"      node --test scripts/ffmpeg-build.test.mjs
 run_step "sidecar sources"   node --test scripts/sidecar-sources.test.mjs
 run_step "recipe lister"     node --test scripts/sidecar-recipe-lister.test.mjs
 run_step "Python sidecar sources" node --test scripts/python-sidecar-sources.test.mjs
+run_step "PyInstaller member" node --test scripts/pyinstaller-member.test.mjs
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   run_step "macOS baselines" node --test --test-concurrency=1 scripts/performance-baseline.test.mjs scripts/startup-baseline.test.mjs

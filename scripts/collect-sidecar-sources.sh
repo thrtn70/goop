@@ -26,8 +26,12 @@
 #                 freezer script and requirements file
 #   yt-dlp/       the yt-dlp source release for the bundled version,
 #                 upstream's build workflow and requirement files at the
-#                 commit the binary reports (build/), and the source release
-#                 of every package those files pin (packages/)
+#                 commit the binary reports (build/), the source release
+#                 of every package those files pin (packages/), and the
+#                 source of the native engine curl_cffi links in (native/):
+#                 the curl-impersonate release curl_cffi's build.py names,
+#                 every library its CMakeLists.txt pins, and curl_cffi's
+#                 wheel build workflow
 #   python/       the CPython releases frozen into both programs, and the
 #                 OpenSSL, SQLite, mpdecimal, xz and zstd releases built
 #                 into them
@@ -37,13 +41,15 @@
 # Every download is checked against a pinned or recipe SHA-256, and anything
 # that cannot be matched to its source stops the release. The Python pieces
 # are pinned in python-sidecar-sources.lock; the bundled yt-dlp's own report
-# of its Python, OpenSSL and libraries, and the gallery-dl interpreter's, must
-# each match a lock line.
+# of its Python, OpenSSL and libraries, and the bundled gallery-dl's report
+# of the Python runtime frozen into it, must each match a lock line, and the
+# curl-impersonate and curl versions built into yt-dlp's curl_cffi module must
+# be the ones the lock's sources make.
 #
 # GOOP_SIDECAR_BIN_DIR and GOOP_HOMEBREW_PREFIX override src-tauri/bin and
-# /opt/homebrew (for tests). PYTHON names the interpreter that froze
-# gallery-dl (it reports its runtime and downloads the wheels); when
-# GALLERY_DL_PYTHON is set, that interpreter must be that version.
+# /opt/homebrew (for tests). PYTHON names an interpreter with pip, which
+# downloads the gallery-dl wheels for the Python the bundled gallery-dl
+# reports; when GALLERY_DL_PYTHON is set, that report must be that version.
 set -euo pipefail
 # Failures inside $(...) stop the script too (bash 4.4+; 3.2 ignores it, and
 # every check that matters there calls die).
@@ -176,6 +182,7 @@ read_lock() {
       combo = $1 " " $2
       if (NF < 6 || $5 !~ /^[0-9a-f]{64}$/ || $6 !~ /^https:\/\// ||
           (combo != "yt-dlp binary" && combo != "yt-dlp build" && combo != "yt-dlp package" &&
+           combo != "yt-dlp native" && combo != "yt-dlp native-build" &&
            combo != "gallery-dl package" && combo != "python runtime") ||
           $3 !~ /^[A-Za-z0-9_.][A-Za-z0-9_.\/-]*$/ || $3 ~ /(^|\/)\.\.(\/|$)/) {
         printf "python-sidecar-sources.lock line %d is not <set> <kind> <name> <version> <sha256> <https url>: %s\n", NR, $0 > "/dev/stderr"
@@ -204,12 +211,28 @@ lock_has() {
     die "$what, which python-sidecar-sources.lock does not list as $set $kind $name $version"
 }
 
-# Downloads every lock line of SET and KIND into DIR. A build line keeps its
-# upstream path; everything else is named after its URL.
+# Where fetch_lock puts a lock line of KIND, NAME and URL inside DIR: a build
+# file keeps its upstream path, a native source goes in a folder named after
+# it, and everything else is named after its URL.
+lock_dest() {
+  local kind="$1" name="$2" url="$3" dir="$4"
+  case "$kind" in
+    build | native-build) printf '%s\n' "$dir/$name" ;;
+    native) printf '%s\n' "$dir/$name/$(url_basename "$url")" ;;
+    *) printf '%s\n' "$dir/$(url_basename "$url")" ;;
+  esac
+}
+
+# The URL of the one lock line for SET, KIND, NAME and VERSION.
+lock_url() {
+  awk -v s="$1" -v k="$2" -v n="$3" -v v="$4" '$1 == s && $2 == k && $3 == n && $4 == v { print $6 }' "$WORK/lock"
+}
+
+# Downloads every lock line of SET and KIND into DIR (see lock_dest).
 fetch_lock() {
   local set="$1" kind="$2" dir="$3" name sha url mirrors dest
   while read -r _ _ name _ sha url mirrors; do
-    if [ "$kind" = build ]; then dest="$dir/$name"; else dest="$dir/$(url_basename "$url")"; fi
+    dest="$(lock_dest "$kind" "$name" "$url" "$dir")"
     [ ! -e "$dest" ] || die "two $set downloads are both named ${dest#"$dir"/}"
     # shellcheck disable=SC2086 # mirrors are whitespace-separated URLs
     fetch_any "$sha" "$dest" "$url" $mirrors
@@ -237,7 +260,7 @@ yt_dlp_report() {
 
 collect_yt_dlp() {
   local version bin="$BIN_DIR/yt-dlp-$TARGET" report line commit commits python openssl libs lib name libversion
-  local dir="$STAGE/yt-dlp" package pversion sha reqs
+  local dir="$STAGE/yt-dlp" package pversion sha reqs curl_cffi=""
   version="$(pin YT_DLP_VERSION)"
   fetch_any "$(pin YT_DLP_SOURCE_SHA256)" "$dir/yt-dlp-$version.tar.gz" \
     "https://github.com/yt-dlp/yt-dlp/releases/download/$version/yt-dlp.tar.gz"
@@ -282,6 +305,10 @@ collect_yt_dlp() {
     case "$name" in
       sqlite3) lock_has python runtime sqlite "$libversion" "yt-dlp runs SQLite $libversion" ;;
       Cryptodome) lock_has yt-dlp package pycryptodomex "$libversion" "yt-dlp bundles Cryptodome $libversion" ;;
+      curl_cffi)
+        lock_has yt-dlp package curl-cffi "$libversion" "yt-dlp bundles curl_cffi $libversion"
+        curl_cffi="$libversion"
+        ;;
       *)
         package="$(printf '%s' "$name" | tr 'A-Z_' 'a-z-')"
         lock_has yt-dlp package "$package" "$libversion" "yt-dlp bundles $name $libversion"
@@ -303,27 +330,105 @@ collect_yt_dlp() {
       die "upstream's yt-dlp requirements do not pin $package $pversion with SHA-256 $sha"
   done < <(awk '$1 == "yt-dlp" && $2 == "package" { print $3, $4, $5 }' "$WORK/lock")
   fetch_lock yt-dlp package "$dir/packages"
+
+  if [ -n "$curl_cffi" ]; then
+    collect_curl_impersonate "$bin" "$curl_cffi" "$dir"
+  elif [ -n "$(lock_pairs yt-dlp native)$(lock_pairs yt-dlp native-build)" ]; then
+    die "python-sidecar-sources.lock lists curl_cffi's native sources, but yt-dlp does not bundle curl_cffi"
+  fi
 }
 
-# The Python that froze gallery-dl, as name/version lines the lock uses.
-python_report() {
-  "$PYTHON" -I -c '
-import decimal, platform, sqlite3, ssl
-print("cpython", platform.python_version())
-print("openssl", ssl.OPENSSL_VERSION.split()[1])
-print("sqlite", sqlite3.sqlite_version)
-print("mpdecimal", decimal.__libmpdec_version__)
-try:
-    from compression import zstd
-    print("zstd", ".".join(map(str, zstd.zstd_version_info)))
-except ImportError:
-    pass
-'
+# The one entry of tar ARCHIVE at PATH below its top folder, on stdout.
+archive_member() {
+  local archive="$1" path="$2" entries
+  entries="$(tar -tf "$archive" | awk -v p="$path" '{ i = index($0, "/") } i > 1 && substr($0, i + 1) == p')" ||
+    die "cannot list $(basename "$archive")"
+  [ -n "$entries" ] && [ "$(printf '%s\n' "$entries" | wc -l | tr -d ' ')" -eq 1 ] ||
+    die "$(basename "$archive") does not hold exactly one $path"
+  tar -xOf "$archive" "$entries" || die "cannot read $path from $(basename "$archive")"
+}
+
+# "name version sha256" for every download a curl-impersonate CMakeLists.txt
+# (on stdin) pins, the way the lock lists it: the CMake prefix in lower case,
+# its _VERSION or _COMMIT, and its _URL_HASH. Dies on a download it does not
+# pin by SHA-256.
+cmake_pins() {
+  sed -nE \
+    -e 's/^set\(([A-Z0-9]+)_(VERSION|COMMIT) "([^"]+)"\)$/version \1 \3/p' \
+    -e 's/^set\(([A-Z0-9]+)_URL_HASH "SHA256=([0-9a-f]{64})"\)$/hash \1 \2/p' \
+    -e 's/^set\(([A-Z0-9]+)_URL "[^"]*"\)$/url \1/p' |
+    awk '
+      $1 == "version" { if ($2 in version) twice[$2] = 1; version[$2] = $3 }
+      $1 == "hash" { if ($2 in hash) twice[$2] = 1; hash[$2] = $3 }
+      $1 == "url" { url[$2] = 1 }
+      END {
+        for (p in url) if (!(p in hash)) { print "CMakeLists.txt downloads " p " without a SHA-256" > "/dev/stderr"; bad = 1 }
+        for (p in twice) { print "CMakeLists.txt pins " p " twice" > "/dev/stderr"; bad = 1 }
+        for (p in hash) {
+          if (!(p in version)) { print "CMakeLists.txt pins " p " without a version" > "/dev/stderr"; bad = 1; continue }
+          print tolower(p), version[p], hash[p]
+        }
+        exit bad
+      }' | LC_ALL=C sort
+}
+
+# curl_cffi links curl-impersonate, and every library curl-impersonate's
+# CMakeLists.txt pins, into the native module yt-dlp_macos freezes. The
+# release is the one CURL_CFFI's scripts/build.py names; the lock must list
+# it and exactly what its CMakeLists.txt pins, and the module in BIN must say
+# it is that curl-impersonate and that curl.
+collect_curl_impersonate() {
+  local bin="$1" curl_cffi="$2" dir="$3" sdist release archive pins libcurl want
+  sdist="$(lock_dest package curl-cffi "$(lock_url yt-dlp package curl-cffi "$curl_cffi")" "$dir/packages")"
+  release="$(archive_member "$sdist" scripts/build.py | sed -n 's/^__version__ = "\([^"]*\)"$/\1/p')"
+  [[ "$release" =~ ^[0-9]+(\.[0-9]+)*$ ]] ||
+    die "curl_cffi $curl_cffi's scripts/build.py does not name one curl-impersonate release"
+  [ "$(lock_pairs yt-dlp native | awk '$1 == "curl-impersonate"')" = "curl-impersonate $release" ] ||
+    die "curl_cffi $curl_cffi links curl-impersonate $release, which python-sidecar-sources.lock does not list as its one yt-dlp native curl-impersonate"
+  [ -n "$(lock_pairs yt-dlp native-build)" ] ||
+    die "python-sidecar-sources.lock lists none of the files curl_cffi $curl_cffi was built with"
+
+  fetch_lock yt-dlp native "$dir/native"
+  fetch_lock yt-dlp native-build "$dir/native/curl_cffi"
+  archive="$(lock_dest native curl-impersonate "$(lock_url yt-dlp native curl-impersonate "$release")" "$dir/native")"
+  pins="$(archive_member "$archive" CMakeLists.txt | cmake_pins)" ||
+    die "cannot read what curl-impersonate $release's CMakeLists.txt pins"
+  [ -n "$pins" ] && [ "$pins" = "$(awk '$1 == "yt-dlp" && $2 == "native" && $3 != "curl-impersonate" { print $3, $4, $5 }' "$WORK/lock" | LC_ALL=C sort)" ] ||
+    die "python-sidecar-sources.lock's yt-dlp native libraries are not the ones curl-impersonate $release's CMakeLists.txt pins"
+
+  libcurl="$(printf '%s\n' "$pins" | awk '$1 == "curl" { v = $2; sub(/^curl-/, "", v); gsub(/_/, ".", v); print v }')"
+  [ -n "$libcurl" ] || die "curl-impersonate $release's CMakeLists.txt does not pin curl"
+  node "$SCRIPTS/pyinstaller-member.mjs" "$bin" curl_cffi/_wrapper.abi3.so "$WORK/curl_cffi-module" ||
+    die "cannot read curl_cffi's native module from $(basename "$bin")"
+  for want in "curl-impersonate/$release" "libcurl/$libcurl-IMPERSONATE"; do
+    grep -aqF "$want" "$WORK/curl_cffi-module" ||
+      die "$(basename "$bin")'s curl_cffi module does not identify itself as $want"
+  done
+  native_build_notes "$release" "$(basename "$archive")" > "$dir/native/BUILD.txt"
+}
+
+# How to rebuild curl-impersonate RELEASE from the archives in native/.
+native_build_notes() {
+  cat <<EOF
+curl-impersonate $1, as linked into curl_cffi's native module
+
+Every archive here is a download curl-impersonate's CMakeLists.txt pins by
+SHA-256. To build without a network, unpack curl-impersonate/$2, copy each
+other folder's archive into build/<folder>-prefix/src/ below the unpacked
+folder, and from there run:
+
+  cmake -S . -B build -G Ninja -DCURL_IMPERSONATE_VERSION=$1
+  cmake --build build
+
+A release checkout takes that version from its Git tag; a source archive
+has no Git data, so it is passed explicitly. curl_cffi/ holds the workflow
+that built curl_cffi's wheels against this release.
+EOF
 }
 
 collect_gallery_dl() {
   local version url requirements="$SCRIPTS/gallery-dl-macos-requirements.txt" python_version floor
-  local report name component
+  local bin="$BIN_DIR/gallery-dl-$TARGET" report name component
   version="$(pin GALLERY_DL_VERSION)"
   version="${version#v}"
   grep -qx "gallery-dl==$version \\\\" "$requirements" ||
@@ -338,15 +443,17 @@ collect_gallery_dl() {
     grep -v '^gallery-dl ' | LC_ALL=C sort)" = "$(lock_pairs gallery-dl package)" ] ||
     die "gallery-dl-macos-requirements.txt and python-sidecar-sources.lock freeze different packages"
 
-  # The interpreter here is the one fetch-sidecars.sh froze gallery-dl with;
-  # its runtime and libraries go into the binary.
-  report="$(python_report)" || die "$PYTHON cannot report its runtime"
+  # The Python runtime and libraries frozen into the bundled binary, as the
+  # binary itself reports them.
+  [ -f "$bin" ] || die "$(basename "$bin") is missing; run fetch-sidecars.sh first"
+  report="$(node "$SCRIPTS/gallery-dl-runtime-report.mjs" "$bin")" ||
+    die "$(basename "$bin") cannot report the Python runtime frozen into it"
   python_version="$(printf '%s\n' "$report" | awk '$1 == "cpython" { print $2 }')"
-  [ -n "$python_version" ] || die "$PYTHON does not report its version"
+  [ -n "$python_version" ] || die "$(basename "$bin") does not report its Python version"
   [ -z "${GALLERY_DL_PYTHON:-}" ] || [ "$GALLERY_DL_PYTHON" = "$python_version" ] ||
-    die "$PYTHON is Python $python_version, not GALLERY_DL_PYTHON $GALLERY_DL_PYTHON"
+    die "$(basename "$bin") froze Python $python_version, not GALLERY_DL_PYTHON $GALLERY_DL_PYTHON"
   while read -r name component; do
-    lock_has python runtime "$name" "$component" "gallery-dl's Python carries $name $component"
+    lock_has python runtime "$name" "$component" "gallery-dl's frozen Python carries $name $component"
   done <<< "$report"
   fetch_lock gallery-dl package "$STAGE/gallery-dl/packages"
 
@@ -409,15 +516,17 @@ bundled_kegs() {
 # after a "formula<TAB>name<TAB>version" line. Only the keg's own recipe
 # counts: one that no longer loads under this Homebrew stops the release
 # rather than letting Homebrew's current recipe, which may name other
-# patches or resources, stand in for it. Test-only resources are never built
-# into anything and are left out.
+# patches or resources, stand in for it. It loads as installed metadata, the
+# way Homebrew reads a keg's own recipe, so metadata Homebrew has since
+# retired still loads. Test-only resources are never built into anything and
+# are left out.
 write_recipe_lister() {
   cat > "$WORK/list-recipe.rb" <<'RUBY'
 path = Pathname(ARGV.fetch(0))
 keg_version = ARGV.fetch(1)
 name = path.basename(".rb").to_s
 formula = begin
-  Formulary.from_contents(name, path, path.read)
+  Formulary.from_contents(name, path, path.read, from_metadata: true)
 rescue StandardError, ScriptError => e
   abort("#{name}: the keg recipe does not load under this Homebrew (#{e.message.lines.first&.strip})")
 end
@@ -511,7 +620,12 @@ yt-dlp/      yt-dlp: the source release of the bundled version. The bundled
              binary is upstream's own macOS build: build/ holds upstream's
              build workflow, freezing script and requirement files at the
              commit it was built from, and packages/ the source release of
-             every package those files pin.
+             every package those files pin. native/ holds the source of the
+             native engine curl_cffi links into it: the curl-impersonate
+             release curl_cffi names (with its patches, Makefile and build
+             workflow), every library that release's CMakeLists.txt pins
+             (curl, BoringSSL, nghttp2, ngtcp2, nghttp3, c-ares, brotli,
+             zlib, zstd), and curl_cffi's wheel build workflow.
 python/      The CPython releases frozen into gallery-dl and yt-dlp, and the
              OpenSSL, SQLite, mpdecimal, xz and zstd releases built into
              those Python runtimes.
