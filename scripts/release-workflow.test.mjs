@@ -479,24 +479,53 @@ function workflowRunSteps(text) {
       }
     }
     steps.push({
-      commands: commands.map((command) => command.trim()).filter((command) => command && !command.startsWith("#")),
-      macOS: rows.slice(start, end).some((row) => /^ *if: runner\.os == 'macOS'$/.test(row)),
+      commands: commands.map((command) => command.replace(/(^|\s)#.*$/, "").trim()).filter(Boolean),
+      macOS:
+        jobRunners(rows, index).some((runner) => runner.startsWith("macos-")) &&
+        rows.slice(start, end).some((row) => /^ *if: runner\.os == 'macOS'$/.test(row)),
     });
   });
   return steps;
 }
 
+// The runners of the job holding the given row: its runs-on value, or the
+// matrix's os list when runs-on names matrix.os.
+function jobRunners(rows, index) {
+  let start = index;
+  while (start >= 0 && !/^ {2}[\w-]+:$/.test(rows[start])) start -= 1;
+  if (start < 0) return [];
+  let end = start + 1;
+  while (end < rows.length && !/^ {0,2}\S/.test(rows[end])) end += 1;
+  const job = rows.slice(start + 1, end);
+  const runsOn = job.map((row) => row.match(/^ {4}runs-on: (.+)$/)).find(Boolean)?.[1].trim();
+  if (!runsOn) return [];
+  if (!/\$\{\{\s*matrix\.os\s*\}\}/.test(runsOn)) return [runsOn];
+  const os = job.map((row) => row.match(/^ {8}os: \[(.*)\]$/)).find(Boolean)?.[1];
+  return os ? os.split(",").map((runner) => runner.trim()) : [];
+}
+
+// A command runs a suite when node --test is given it, or when it is executed
+// directly or through a shell.
+function invokes(command, suite) {
+  const words = command.split(/\s+/).map((word) => word.replace(/^\.\//, ""));
+  if (words[0] === "node") return words.includes("--test") && words.includes(suite);
+  if (words[0] === "bash" || words[0] === "sh") return words[1] === suite;
+  return words[0] === suite;
+}
+
 function runsSuite(steps, suite, { macOS = false } = {}) {
-  return steps.some(
-    (step) =>
-      (!macOS || step.macOS) &&
-      step.commands.some((command) => command.split(/\s+/).some((word) => word.replace(/^\.\//, "") === suite)),
-  );
+  return steps.some((step) => (!macOS || step.macOS) && step.commands.some((command) => invokes(command, suite)));
 }
 
 test("a suite named only in a workflow comment does not count as run", () => {
   const steps = workflowRunSteps(
     [
+      "jobs:",
+      "  checks:",
+      "    strategy:",
+      "      matrix:",
+      "        os: [macos-15, windows-latest]",
+      "    runs-on: ${{ matrix.os }}",
       "    steps:",
       "      # - run: node --test scripts/commented.test.mjs",
       "      - run: node --test scripts/plain.test.mjs",
@@ -515,6 +544,47 @@ test("a suite named only in a workflow comment does not count as run", () => {
   assert.equal(runsSuite(steps, "scripts/plain.test.mjs", { macOS: true }), false);
   assert.equal(runsSuite(steps, "scripts/mac.test.mjs", { macOS: true }), true);
   assert.equal(runsSuite(steps, "scripts/other.test.mjs", { macOS: true }), false);
+});
+
+test("a suite named after a shell comment or outside a test command does not count as run", () => {
+  const steps = workflowRunSteps(
+    [
+      "jobs:",
+      "  web:",
+      "    runs-on: ubuntu-22.04",
+      "    steps:",
+      "      - run: |",
+      "          command -v brew # node --test scripts/trailing.test.mjs",
+      "          echo scripts/echoed.test.mjs",
+      "          node --test scripts/real.test.mjs # and a note",
+      "          ./scripts/direct.test.sh",
+    ].join("\n"),
+  );
+  assert.equal(runsSuite(steps, "scripts/trailing.test.mjs"), false);
+  assert.equal(runsSuite(steps, "scripts/echoed.test.mjs"), false);
+  assert.equal(runsSuite(steps, "scripts/real.test.mjs"), true);
+  assert.equal(runsSuite(steps, "scripts/direct.test.sh"), true);
+});
+
+test("a macOS-only step counts as run on macOS only in a job with a macOS runner", () => {
+  const macStep = [
+    "    steps:",
+    "      - name: On macOS",
+    "        if: runner.os == 'macOS'",
+    "        run: node --test scripts/mac.test.mjs",
+  ];
+  const withRunner = (runner) => workflowRunSteps(["jobs:", "  smoke:", ...runner, ...macStep].join("\n"));
+  const ran = (steps) => runsSuite(steps, "scripts/mac.test.mjs", { macOS: true });
+  assert.equal(ran(withRunner(["    runs-on: macos-15"])), true);
+  assert.equal(ran(withRunner(["    runs-on: ubuntu-22.04"])), false);
+  assert.equal(
+    ran(withRunner(["    strategy:", "      matrix:", "        os: [windows-latest]", "    runs-on: ${{ matrix.os }}"])),
+    false,
+  );
+  assert.equal(
+    ran(withRunner(["    strategy:", "      matrix:", "        os: [macos-15, windows-latest]", "    runs-on: ${{ matrix.os }}"])),
+    true,
+  );
 });
 
 test("the hosted audit runs every suite the local gate runs", () => {

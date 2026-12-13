@@ -137,13 +137,16 @@ seed_download_cache() {
   if [ -z "${cache}" ] || [ -f "${cache}/${TESSERACT_SHA256}" ]; then
     return 0
   fi
-  scratch="$(mktemp -d)"
+  if ! scratch="$(mktemp -d)"; then
+    echo "::warning::[tesseract] could not add the tesseract source to the download cache at ${cache}: no scratch directory" >&2
+    return 0
+  fi
   # shellcheck disable=SC2016 # expanded by the child shell
   if ! bash -euo pipefail -c 'source "$1"; fetch_verified "$2" "$3" "$4"' _ \
     "${SCRIPT_DIR}/fetch-with-retry.sh" "${TESSERACT_URL}" "${TESSERACT_SHA256}" "${scratch}/tesseract.tar.gz"; then
     echo "::warning::[tesseract] could not add the tesseract source to the download cache at ${cache}" >&2
   fi
-  rm -rf "${scratch}"
+  rm -rf "${scratch}" || echo "::warning::[tesseract] could not remove the scratch directory ${scratch}" >&2
 }
 
 stale="$(stale_report)" || {

@@ -221,6 +221,26 @@ test("a reused tesseract build adds its missing source to the download cache, an
   });
 });
 
+test("a reused tesseract build only warns when it cannot make or clear scratch space for the cache", needsMacTools, () => {
+  withRepo(declaring(declaredFloor), (root) => {
+    populatePrefix(root);
+    const cache = join(root, "downloads");
+    mkdirSync(cache);
+    stubCommand(root, "mktemp", "echo 'mktemp: no space' >&2\nexit 1");
+    const noScratch = runBuild(root, [], { GOOP_SIDECAR_CACHE: cache });
+    assert.equal(noScratch.status, 0, noScratch.log);
+    assert.match(noScratch.log, /already present/);
+    assert.match(noScratch.log, /::warning::.*could not add the tesseract source to the download cache/);
+    assert.equal(noScratch.downloaded, false, noScratch.log);
+    rmSync(join(root, "stub", "mktemp"));
+
+    stubCommand(root, "rm", "echo 'rm: busy' >&2\nexit 1");
+    const stuck = runBuild(root, [], { GOOP_SIDECAR_CACHE: cache });
+    assert.equal(stuck.status, 0, stuck.log);
+    assert.match(stuck.log, /::warning::.*could not remove/);
+  });
+});
+
 test("a tesseract build that is not the one this checkout would make is rebuilt", needsMacTools, async (t) => {
   // The first macOS after the floor. 15 was followed by 26, and clang
   // rewrites a target of 16 through 25 to 26.0 with only a warning.
