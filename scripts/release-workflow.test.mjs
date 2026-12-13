@@ -448,14 +448,93 @@ test("both quality gates run the yt-dlp runtime checker and pin tests", () => {
   }
 });
 
+// Each step of a workflow that runs commands: the command lines it executes,
+// comments and blank lines dropped, and whether the step runs only on macOS.
+function workflowRunSteps(text) {
+  const rows = text.split("\n");
+  const indentOf = (line) => line.length - line.trimStart().length;
+  const steps = [];
+  rows.forEach((line, index) => {
+    const run = line.match(/^( *)(- )?run: ?(.*)$/);
+    if (!run) return;
+    const keyIndent = run[1].length + (run[2] ? 2 : 0);
+    const stepIndent = run[2] ? run[1].length : keyIndent - 2;
+    const isStepStart = (row) => row.startsWith(`${" ".repeat(stepIndent)}- `);
+    let start = index;
+    while (start > 0 && !isStepStart(rows[start])) start -= 1;
+    let end = index + 1;
+    while (
+      end < rows.length &&
+      !isStepStart(rows[end]) &&
+      (rows[end].trim() === "" || indentOf(rows[end]) > stepIndent)
+    ) {
+      end += 1;
+    }
+    let commands = [run[3]];
+    if (/^[|>][-+]?$/.test(run[3])) {
+      commands = [];
+      for (const row of rows.slice(index + 1)) {
+        if (row.trim() !== "" && indentOf(row) <= keyIndent) break;
+        commands.push(row);
+      }
+    }
+    steps.push({
+      commands: commands.map((command) => command.trim()).filter((command) => command && !command.startsWith("#")),
+      macOS: rows.slice(start, end).some((row) => /^ *if: runner\.os == 'macOS'$/.test(row)),
+    });
+  });
+  return steps;
+}
+
+function runsSuite(steps, suite, { macOS = false } = {}) {
+  return steps.some(
+    (step) =>
+      (!macOS || step.macOS) &&
+      step.commands.some((command) => command.split(/\s+/).some((word) => word.replace(/^\.\//, "") === suite)),
+  );
+}
+
+test("a suite named only in a workflow comment does not count as run", () => {
+  const steps = workflowRunSteps(
+    [
+      "    steps:",
+      "      # - run: node --test scripts/commented.test.mjs",
+      "      - run: node --test scripts/plain.test.mjs",
+      "      - name: On macOS",
+      "        if: runner.os == 'macOS'",
+      "        run: |",
+      "          # node --test scripts/inside-comment.test.mjs",
+      "          node --test scripts/mac.test.mjs",
+      "      - name: Elsewhere",
+      "        run: node --test scripts/other.test.mjs",
+    ].join("\n"),
+  );
+  assert.equal(runsSuite(steps, "scripts/commented.test.mjs"), false);
+  assert.equal(runsSuite(steps, "scripts/inside-comment.test.mjs"), false);
+  assert.equal(runsSuite(steps, "scripts/plain.test.mjs"), true);
+  assert.equal(runsSuite(steps, "scripts/plain.test.mjs", { macOS: true }), false);
+  assert.equal(runsSuite(steps, "scripts/mac.test.mjs", { macOS: true }), true);
+  assert.equal(runsSuite(steps, "scripts/other.test.mjs", { macOS: true }), false);
+});
+
 test("the hosted audit runs every suite the local gate runs", () => {
   // The local gate is a git hook and can be skipped; a suite only it runs is
   // a check nobody is made to pass.
   const prePush = readFileSync(new URL("./pre-push.sh", import.meta.url), "utf8");
   const suites = [...new Set(prePush.match(/scripts\/[\w.-]+\.test\.(?:mjs|sh)/g))];
   assert.ok(suites.length > 20, "pre-push.sh lists its suites");
-  const missing = suites.filter((suite) => !auditWorkflow.includes(suite));
-  assert.deepEqual(missing, [], "suites pre-push.sh runs that audit.yml never does");
+  const steps = workflowRunSteps(auditWorkflow);
+  const missing = suites.filter((suite) => !runsSuite(steps, suite));
+  assert.deepEqual(missing, [], "suites pre-push.sh runs that no audit.yml step executes");
+
+  // A suite that tells macOS from other platforms skips some cases elsewhere,
+  // so the Linux web job alone leaves those cases unrun.
+  const platformGated = suites.filter((suite) =>
+    /process\.platform\s*[!=]==?\s*["']darwin["']/.test(readFileSync(new URL(`../${suite}`, import.meta.url), "utf8")),
+  );
+  assert.ok(platformGated.includes("scripts/sidecar-recipe-lister.test.mjs"), "finds the macOS-gated suites");
+  const notOnMac = platformGated.filter((suite) => !runsSuite(steps, suite, { macOS: true }));
+  assert.deepEqual(notOnMac, [], "macOS-gated suites no macOS audit step runs");
 });
 
 test("a manual rehearsal builds the signed package but can never publish", () => {

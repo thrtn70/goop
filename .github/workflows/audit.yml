@@ -196,7 +196,8 @@ jobs:
       - run: node --test scripts/python-sidecar-sources.test.mjs
       - run: node --test scripts/pyinstaller-member.test.mjs
       - run: node --test scripts/gallery-dl-runtime-report.test.mjs
-      # Skips without Homebrew; it still checks the lister's own source.
+      # Skips without Homebrew; it still checks the lister's own source. The
+      # macOS sidecar-smoke leg runs it with Homebrew.
       - run: node --test scripts/sidecar-recipe-lister.test.mjs
       - run: npm run build
 
@@ -301,6 +302,13 @@ jobs:
       - name: Sidecar source collector tests (macOS)
         if: runner.os == 'macOS'
         run: node --test scripts/sidecar-sources.test.mjs
+      # The recipe lister runs on the real Homebrew, which only the macOS
+      # image has; a missing brew fails here rather than skipping the cases.
+      - name: Homebrew recipe lister tests (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          command -v brew
+          node --test scripts/sidecar-recipe-lister.test.mjs
       # On Windows the harnesses run every owned process inside the launcher's
       # job and refuse to start without it, so build it before they run.
       - name: Build the owned-process launcher (Windows)

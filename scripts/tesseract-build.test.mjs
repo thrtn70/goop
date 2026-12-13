@@ -72,11 +72,11 @@ function populateRepo(root, config, { brewLeptonica = leptonica } = {}) {
   assert.equal(init.status, 0, init.stderr);
 }
 
-function runBuild(root, args = []) {
+function runBuild(root, args = [], extraEnv = {}) {
   const result = spawnSync("bash", ["scripts/build-tesseract-macos.sh", ...args], {
     cwd: root,
     encoding: "utf8",
-    env: envWithoutGit({ PATH: `${join(root, "stub")}:${process.env.PATH}` }),
+    env: envWithoutGit({ PATH: `${join(root, "stub")}:${process.env.PATH}`, ...extraEnv }),
   });
   return { status: result.status, log: result.stdout + result.stderr, downloaded: existsSync(join(root, "curl.log")) };
 }
@@ -191,6 +191,33 @@ test("a tesseract build for the floor against the installed libraries is reused"
     assert.equal(run.status, 0, run.log);
     assert.match(run.log, /already present/);
     assert.equal(run.downloaded, false, run.log);
+  });
+});
+
+// A reused build downloads nothing, so a download cache restored from a
+// snapshot that never held the source would be saved again without it.
+test("a reused tesseract build adds its missing source to the download cache, and only then", needsMacTools, () => {
+  withRepo(declaring(declaredFloor), (root) => {
+    populatePrefix(root);
+    const cache = join(root, "downloads");
+    mkdirSync(cache);
+    const seeding = runBuild(root, [], { GOOP_SIDECAR_CACHE: cache });
+    assert.equal(seeding.status, 0, seeding.log);
+    assert.match(seeding.log, /already present/);
+    assert.equal(seeding.downloaded, true, seeding.log);
+    assert.match(readFileSync(join(root, "curl.log"), "utf8"), new RegExp(`/tesseract/archive/refs/tags/${pinnedVersion}\\.tar\\.gz`));
+    assert.match(seeding.log, /::warning::.*could not add the tesseract source to the download cache/);
+    rmSync(join(root, "curl.log"));
+
+    writeFileSync(join(cache, pinnedSha), "cached source\n");
+    const cached = runBuild(root, [], { GOOP_SIDECAR_CACHE: cache });
+    assert.equal(cached.status, 0, cached.log);
+    assert.equal(cached.downloaded, false, cached.log);
+
+    rmSync(join(cache, pinnedSha));
+    const checking = runBuild(root, ["--check"], { GOOP_SIDECAR_CACHE: cache });
+    assert.equal(checking.status, 0, checking.log);
+    assert.equal(checking.downloaded, false, checking.log);
   });
 });
 

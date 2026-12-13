@@ -345,10 +345,11 @@ collect_yt_dlp() {
 # yt-dlp-ejs builds its YouTube challenge solver with npm packages bundled in
 # (lib.min.js). The solver's header names each package and version; the lock
 # must list exactly those as yt-dlp js (npm's tarball) and yt-dlp js-source
-# (the upstream release's source archive), and each tarball must be the one
-# the yt-dlp-ejs sdist's package-lock.json pins by sha512.
+# (the upstream release's source archive), each tarball must be the one the
+# yt-dlp-ejs sdist's package-lock.json pins by sha512, and each source
+# archive's package.json must name the package and version it is listed as.
 collect_yt_dlp_js() {
-  local bin="$1" dir="$2" ejs bundled listed sdist name version url
+  local bin="$1" dir="$2" ejs bundled listed sdist name version url tag_archive named
   ejs="$(lock_pairs yt-dlp package | awk '$1 == "yt-dlp-ejs" { print $2 }')"
   if [ -z "$ejs" ]; then
     [ -z "$(lock_pairs yt-dlp js)$(lock_pairs yt-dlp js-source)" ] ||
@@ -384,6 +385,17 @@ collect_yt_dlp_js() {
     ' "$WORK/ejs-package-lock.json" "$(lock_dest js "$name" "$url" "$dir/js")" "$name" "$version" "$url" ||
       die "yt-dlp-ejs $ejs's package-lock.json does not pin $name $version from $url with that tarball's sha512"
   done < <(awk '$1 == "yt-dlp" && $2 == "js" { print $3, $4, $6 }' "$WORK/lock")
+  while read -r name version url; do
+    tag_archive="$(lock_dest js-source "$name" "$url" "$dir/js")"
+    archive_member "$tag_archive" package.json > "$WORK/js-source-package.json"
+    # shellcheck disable=SC2016 # JavaScript, not shell
+    named="$(node -e '
+      const { name, version } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+      console.log(`${name} ${version}`);
+    ' "$WORK/js-source-package.json")" || die "cannot read $(basename "$tag_archive")'s package.json"
+    [ "$named" = "$name $version" ] ||
+      die "$(basename "$tag_archive") is not the source of $name $version: its package.json names $named"
+  done < <(awk '$1 == "yt-dlp" && $2 == "js-source" { print $3, $4, $6 }' "$WORK/lock")
 }
 
 # The one entry of tar ARCHIVE at PATH below its top folder, on stdout.
@@ -503,6 +515,7 @@ collect_gallery_dl() {
   while read -r name component; do
     lock_has python runtime "$name" "$component" "gallery-dl's frozen Python carries $name $component"
   done <<< "$report"
+  printf '%s\n' "$report" > "$WORK/gallery-dl-runtime"
   fetch_lock gallery-dl package "$STAGE/gallery-dl/packages"
 
   floor="$(node "$SCRIPTS/macos-deployment-target.mjs")" || die "no usable macOS floor in tauri.conf.json"
@@ -520,12 +533,20 @@ collect_python() {
 }
 
 # The gallery-dl notice the app carries must be, byte for byte, the licence
-# texts gallery-dl-notice.json cuts from the gallery-dl package and Python
-# runtime sources just staged (see gallery-dl-notice.mjs).
+# texts gallery-dl-notice.json cuts from the gallery-dl package sources and
+# the sources of the Python runtime the bundled gallery-dl reports, not of
+# another runtime the lock also lists (see gallery-dl-notice.mjs).
 check_gallery_dl_notice() {
+  local runtime="$WORK/gallery-dl-python" name component archive
+  mkdir "$runtime"
+  while read -r name component; do
+    archive="$(lock_dest runtime "$name" "$(lock_url python runtime "$name" "$component")" "$STAGE/python")"
+    [ -f "$archive" ] || die "python runtime $name $component's source is not staged"
+    ln -s "$archive" "$runtime/$(basename "$archive")"
+  done < "$WORK/gallery-dl-runtime"
   node "$SCRIPTS/gallery-dl-notice.mjs" --check --map "$SCRIPTS/gallery-dl-notice.json" \
     --notice "$REPO_ROOT/src-tauri/licenses/gallery-dl-THIRD_PARTY_LICENSES.txt" \
-    --sources "$STAGE/gallery-dl/packages" --sources "$STAGE/python" ||
+    --sources "$STAGE/gallery-dl/packages" --sources "$runtime" ||
     die "gallery-dl-THIRD_PARTY_LICENSES.txt is not the licence texts of gallery-dl's pinned sources"
 }
 

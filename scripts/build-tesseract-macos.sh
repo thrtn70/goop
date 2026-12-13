@@ -128,6 +128,24 @@ show_report() {
   awk 'NR <= 10 { print "  " $0 } END { if (NR > 10) print "  ... and " NR - 10 " more" }' <<<"$1" >&2
 }
 
+# A reused build downloads nothing, so a download cache (GOOP_SIDECAR_CACHE,
+# see fetch-with-retry.sh) restored from a snapshot that never held the
+# source would be saved again without it. The source is fetched into the
+# cache then. A failure only warns: the build itself is good.
+seed_download_cache() {
+  local cache="${GOOP_SIDECAR_CACHE:-}" scratch
+  if [ -z "${cache}" ] || [ -f "${cache}/${TESSERACT_SHA256}" ]; then
+    return 0
+  fi
+  scratch="$(mktemp -d)"
+  # shellcheck disable=SC2016 # expanded by the child shell
+  if ! bash -euo pipefail -c 'source "$1"; fetch_verified "$2" "$3" "$4"' _ \
+    "${SCRIPT_DIR}/fetch-with-retry.sh" "${TESSERACT_URL}" "${TESSERACT_SHA256}" "${scratch}/tesseract.tar.gz"; then
+    echo "::warning::[tesseract] could not add the tesseract source to the download cache at ${cache}" >&2
+  fi
+  rm -rf "${scratch}"
+}
+
 stale="$(stale_report)" || {
   echo "[tesseract] otool could not read ${PREFIX}; fix the toolchain, or delete ${PREFIX} to rebuild." >&2
   exit 1
@@ -137,6 +155,7 @@ if [ -z "${stale}" ]; then
     echo "[tesseract] ${PREFIX} holds tesseract ${TESSERACT_VERSION} built for macOS ${MACOS_FLOOR}."
   else
     echo "[tesseract] tesseract ${TESSERACT_VERSION} for macOS ${MACOS_FLOOR} already present at ${PREFIX} — skipping."
+    seed_download_cache
   fi
   exit 0
 fi

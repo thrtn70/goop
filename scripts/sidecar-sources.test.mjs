@@ -108,7 +108,7 @@ const jsPackages = [
 const jsPayloads = Object.fromEntries(
   jsPackages.flatMap(([name, version]) => [
     [`js-${name}`, payload(`fixture ${name} ${version} npm tarball\n`)],
-    [`js-source-${name}`, payload(`fixture ${name} ${version} tag archive\n`)],
+    [`js-source-${name}`, payload(sourceTar(`${name}-${version}`, { "package.json": JSON.stringify({ name, version }) }))],
   ]),
 );
 const npmUrl = (name, version) => `https://example.invalid/npm/${name}/-/${name}-${version}.tgz`;
@@ -159,7 +159,6 @@ const basePayloads = Object.fromEntries([
     "pyinstaller",
     "pycryptodomex",
     "mutagen",
-    "cpython-3.14.7",
     "openssl",
     "sqlite",
     "mpdecimal",
@@ -168,7 +167,10 @@ const basePayloads = Object.fromEntries([
   ].map((name) => [name, payload(`fixture ${name} payload\n`)]),
   // The two sources the fixture gallery-dl notice quotes.
   ["requests", payload(sourceTar("requests-2.0", { LICENSE: "Apache License\r\n", NOTICE: "Requests\n" }))],
-  ["cpython-3.14.6", payload(sourceTar("Python-3.14.6", { LICENSE: "PSF License\n" }))],
+  ...["3.14.6", "3.14.7"].map((version) => [
+    `cpython-${version}`,
+    payload(sourceTar(`Python-${version}`, { LICENSE: `PSF License ${version}\n` })),
+  ]),
   ["curl-cffi", payload(sourceTar("curl_cffi-0.1", { "scripts/build.py": `__version__ = "${IMPERSONATE}"\n` }))],
   [
     "yt-dlp-ejs",
@@ -244,8 +246,14 @@ const pythonReport = ({ cpython = "3.14.6", openssl = "3.5.7", xz = "5.2.3" } = 
 
 // The gallery-dl notice, and the map that ties each of its sections to the
 // fixture's Requests and Python sources.
-const noticeSections = [
-  ["Python", "PSF-2.0", [{ archive: "Python-3.14.6.tar.xz", member: "Python-3.14.6/LICENSE" }], "PSF License\n"],
+const pythonSection = (version) => [
+  "Python",
+  "PSF-2.0",
+  [{ archive: `Python-${version}.tar.xz`, member: `Python-${version}/LICENSE` }],
+  `PSF License ${version}\n`,
+];
+const noticeSectionsFor = (python) => [
+  pythonSection(python),
   [
     "requests",
     "Apache-2.0",
@@ -256,6 +264,12 @@ const noticeSections = [
     "Requests\n\nApache License\n",
   ],
 ].map(([name, spdx, texts, body]) => ({ name, spdx, url: `https://example.invalid/${name}`, texts, body }));
+const noticeSections = noticeSectionsFor("3.14.6");
+// Writes the gallery-dl notice and its map for SECTIONS into fixture F.
+const writeNotice = (f, sections) => {
+  write(join(f.scripts, "gallery-dl-notice.json"), JSON.stringify(noticeMap(sections), null, 2));
+  write(join(f.repo, "src-tauri", "licenses", "gallery-dl-THIRD_PARTY_LICENSES.txt"), galleryNotice(sections));
+};
 const noticeMap = (sections = noticeSections) => ({
   header: "THIRD-PARTY LICENSES\n",
   sections: sections.map(({ body, ...section }) => ({ ...section, sha256: sha256(body) })),
@@ -631,7 +645,7 @@ test("collects every sidecar source into one verified tar without the network", 
   assert.equal(readFileSync(join(bundle, "yt-dlp/packages/mutagen-1.0.tar.gz"), "utf8"), payloads.mutagen.body);
   assert.equal(readFileSync(join(bundle, "python/zstd-1.5.7.tar.gz"), "utf8"), payloads.zstd.body);
   assert.equal(readFileSync(join(bundle, "yt-dlp/native/zlib/zlib-1.0.tar.gz"), "utf8"), payloads["native-zlib"].body);
-  assert.equal(readFileSync(join(bundle, "yt-dlp/js/meriyah/v2.0.0.tar.gz"), "utf8"), payloads["js-source-meriyah"].body);
+  assert.ok(readFileSync(join(bundle, "yt-dlp/js/meriyah/v2.0.0.tar.gz")).equals(payloads["js-source-meriyah"].body));
   const buildNotes = readFileSync(join(bundle, "yt-dlp/native/BUILD.txt"), "utf8");
   assert.match(buildNotes, /^curl-impersonate 9\.9\.9,/);
   assert.match(buildNotes, /unpack\s+curl-impersonate\/c0ffee\.tar\.gz/);
@@ -671,11 +685,24 @@ test("each keg is the one the bundled copy was built in, not the newest", needsM
 });
 
 test("the wheels follow the bundled gallery-dl's Python when GALLERY_DL_PYTHON is unset", needsMac, (t) => {
-  const fixture = setup((f) => write(join(f.root, "python-report"), pythonReport({ cpython: "3.14.7" })));
+  const fixture = setup((f) => {
+    write(join(f.root, "python-report"), pythonReport({ cpython: "3.14.7" }));
+    writeNotice(f, noticeSectionsFor("3.14.7"));
+  });
   t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
   const result = collect(fixture, { GALLERY_DL_PYTHON: "" });
   assert.equal(result.status, 0, result.stderr);
   assert.match(readFileSync(join(fixture.log, "pip"), "utf8"), /--python-version 3\.14\.7/);
+});
+
+test("the gallery-dl notice must quote the Python the bundled gallery-dl froze, not another one in the lock", needsMac, (t) => {
+  const fixture = setup((f) => write(join(f.root, "python-report"), pythonReport({ cpython: "3.14.7" })));
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  expectFailure(
+    fixture,
+    /Python-3\.14\.6\.tar\.xz is in none of[\s\S]*gallery-dl-THIRD_PARTY_LICENSES\.txt is not the licence texts of gallery-dl's pinned sources/,
+    { GALLERY_DL_PYTHON: "" },
+  );
 });
 
 test("usage errors exit 2", () => {
@@ -905,6 +932,12 @@ function pythonFailures() {
       pattern: /yt-dlp js-source lines are not the source of its yt-dlp js packages/,
     },
     {
+      name: "a solver package's source archive that is another package's",
+      tweak: editLock((text) =>
+        text.replace(`js-source astring 1.0.0 ${payloads["js-source-astring"].sha}`, `js-source astring 1.0.0 ${payloads["js-source-meriyah"].sha}`)),
+      pattern: /v1\.0\.0\.tar\.gz is not the source of astring 1\.0\.0: its package\.json names meriyah 2\.0\.0/,
+    },
+    {
       name: "an npm tarball the EJS lockfile does not pin",
       tweak: editLock((text) =>
         text.replace(`js astring 1.0.0 ${payloads["js-astring"].sha}`, `js astring 1.0.0 ${payloads["js-source-astring"].sha}`)),
@@ -935,11 +968,7 @@ function pythonFailures() {
     },
   ];
   // A gallery-dl notice and map edited by EDIT(sections).
-  const notice = (edit) => (f) => {
-    const sections = edit(structuredClone(noticeSections));
-    write(join(f.scripts, "gallery-dl-notice.json"), JSON.stringify(noticeMap(sections), null, 2));
-    write(join(f.repo, "src-tauri", "licenses", "gallery-dl-THIRD_PARTY_LICENSES.txt"), galleryNotice(sections));
-  };
+  const notice = (edit) => (f) => writeNotice(f, edit(structuredClone(noticeSections)));
   const noticeFailures = [
     {
       name: "a gallery-dl notice that lost a section's text",
