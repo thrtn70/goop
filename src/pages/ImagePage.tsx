@@ -1,7 +1,7 @@
 import { forgetWorkspaceSource, retireWorkspaceCompletion, retireWorkspaceSource } from "@/store/workspaceDrafts";
 import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import DropZone from "@/features/convert/DropZone";
 import ImageOperationPicker, {
@@ -47,9 +47,10 @@ function basename(p: string): string {
   return p.replace(/\\/g, "/").split("/").pop() ?? p;
 }
 
-function displayName(p: string, files: readonly string[]): string {
-  const name = basename(p);
-  return files.some(other => other !== p && basename(other) === name) ? p : name;
+function displayNames(files: readonly string[]): ReadonlyMap<string, string> {
+  const counts = new Map<string, number>();
+  for (const p of files) counts.set(basename(p), (counts.get(basename(p)) ?? 0) + 1);
+  return new Map(files.map(p => [p, (counts.get(basename(p)) ?? 0) > 1 ? p : basename(p)]));
 }
 
 /**
@@ -70,6 +71,7 @@ function ImagePage() {
   const chosen = useImageSelection(state => state.path);
   // With no choice this session, such as after a restart, the newest image stands in.
   const selected = chosen !== null && files.includes(chosen) ? chosen : files[files.length - 1] ?? "";
+  const names = useMemo(() => displayNames(files), [files]);
 
   const addPaths = useCallback((paths: string[]) => {
     const fresh = paths.filter(isImage);
@@ -169,12 +171,12 @@ function ImagePage() {
                   title={p}
                   className={`flex-1 truncate rounded text-left ${p === selected ? "font-medium text-accent" : "text-fg hover:text-accent"}`}
                 >
-                  {displayName(p, files)}
+                  {names.get(p)}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleRemove(p)}
-                  aria-label={`Remove ${displayName(p, files)}`}
+                  aria-label={`Remove ${names.get(p)}`}
                   className="btn-press rounded p-1 text-xs text-fg-muted hover:bg-surface-3 hover:text-error"
                 >
                   Remove
@@ -192,7 +194,7 @@ function ImagePage() {
           <p className="text-xs text-fg-muted">
             {op === "recompress"
               ? `Applies to all ${files.length} image${files.length !== 1 ? "s" : ""}`
-              : `Applies to ${displayName(selected, files)}`}
+              : `Applies to ${names.get(selected) ?? basename(selected)}`}
           </p>
           {op === "rotate" && <ImageRotateFlow key={selected} file={selected} onDone={finishSelected} />}
           {op === "resize" && <ImageResizeFlow key={selected} file={selected} onDone={finishSelected} />}
