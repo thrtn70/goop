@@ -16,6 +16,7 @@ import ImageAppIconFlow from "@/features/image/ImageAppIconFlow";
 import RecognizeChip from "@/features/recognize/RecognizeChip";
 import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
+import { chooseImage, forgetImageChoice, useImageSelection } from "@/store/imageSelection";
 
 // Extensions accepted by the Image Workshop ops (rotate/resize/crop/
 // watermark/recompress/appicon). Subset of ImagesToPdfFlow's filter —
@@ -46,6 +47,11 @@ function basename(p: string): string {
   return p.replace(/\\/g, "/").split("/").pop() ?? p;
 }
 
+function displayName(p: string, files: readonly string[]): string {
+  const name = basename(p);
+  return files.some(other => other !== p && basename(other) === name) ? p : name;
+}
+
 /**
  * Image Workshop landing page. Owns the file list, the selected image and the
  * operation; the per-op flow component (rotate, resize, etc.)
@@ -61,23 +67,23 @@ function ImagePage() {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
   const [files, setFiles] = useWorkspaceDraftState<string[]>("ImagePage.files", []);
   const [op, setOp] = useWorkspaceDraftState<ImageOperationKind>("ImagePage.op", "rotate");
-  const [chosen, setChosen] = useWorkspaceDraftState<string | null>("ImagePage.selected", null);
-  // Drafts saved before selection existed have no choice; the newest image stands in.
+  const chosen = useImageSelection(state => state.path);
+  // With no choice this session, such as after a restart, the newest image stands in.
   const selected = chosen !== null && files.includes(chosen) ? chosen : files[files.length - 1] ?? "";
-  const forgetChoice = useCallback((gone: readonly string[]) => {
-    setChosen(current => current !== null && gone.includes(current) ? null : current);
-  }, [setChosen]);
 
   const addPaths = useCallback((paths: string[]) => {
     const fresh = paths.filter(isImage);
     if (fresh.length === 0) return;
+    let added = false;
+    // The draft setter runs this against the current list, even from a drop listener bound at mount.
     setFiles((prev) => {
       const existing = new Set(prev);
-      return [...prev, ...fresh.filter((p) => !existing.has(p))];
+      const next = [...prev, ...fresh.filter((p) => !existing.has(p))];
+      added = next.length > prev.length;
+      return next;
     });
-    // Clearing the choice selects the newest image without saving another draft.
-    if (fresh.some(p => !files.includes(p))) setChosen(null);
-  }, [files, setFiles, setChosen]);
+    if (added) chooseImage(null);
+  }, [setFiles]);
 
   const handleBrowse = useCallback(async () => {
     try {
@@ -101,14 +107,14 @@ function ImagePage() {
   const handleRemove = useCallback((path: string) => {
     forgetWorkspaceSource("image", path);
     setFiles((prev) => prev.filter((f) => f !== path));
-    forgetChoice([path]);
-  }, [setFiles, forgetChoice]);
+    forgetImageChoice([path]);
+  }, [setFiles]);
 
   const handleDone = useCallback((finished: readonly string[]) => {
     finished.forEach(path => retireWorkspaceSource("image", path));
     setFiles(current => current.filter(path => !finished.includes(path)));
-    forgetChoice(finished);
-  }, [setFiles, forgetChoice]);
+    forgetImageChoice(finished);
+  }, [setFiles]);
   const finishSelected = useCallback(() => { if (selected) handleDone([selected]); }, [handleDone, selected]);
   const finishAll = useCallback(() => handleDone(files), [handleDone, files]);
 
@@ -159,16 +165,16 @@ function ImagePage() {
                 <button
                   type="button"
                   aria-pressed={p === selected}
-                  onClick={() => setChosen(p)}
+                  onClick={() => chooseImage(p)}
                   title={p}
                   className={`flex-1 truncate rounded text-left ${p === selected ? "font-medium text-accent" : "text-fg hover:text-accent"}`}
                 >
-                  {basename(p)}
+                  {displayName(p, files)}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleRemove(p)}
-                  aria-label={`Remove ${basename(p)}`}
+                  aria-label={`Remove ${displayName(p, files)}`}
                   className="btn-press rounded p-1 text-xs text-fg-muted hover:bg-surface-3 hover:text-error"
                 >
                   Remove
@@ -186,7 +192,7 @@ function ImagePage() {
           <p className="text-xs text-fg-muted">
             {op === "recompress"
               ? `Applies to all ${files.length} image${files.length !== 1 ? "s" : ""}`
-              : `Applies to ${basename(selected)}`}
+              : `Applies to ${displayName(selected, files)}`}
           </p>
           {op === "rotate" && <ImageRotateFlow key={selected} file={selected} onDone={finishSelected} />}
           {op === "resize" && <ImageResizeFlow key={selected} file={selected} onDone={finishSelected} />}

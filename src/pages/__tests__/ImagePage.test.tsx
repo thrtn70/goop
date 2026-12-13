@@ -236,7 +236,7 @@ vi.mock("@tauri-apps/api/core", async (original) => ({
 
 it("an untouched Crop preview saves nothing for the image, so finishing Rotate leaves no draft for it", async () => {
   const v2Key = "goop.workspace-drafts.v2";
-  const saved = Object.fromEntries(Array.from({ length: 497 }, (_, i) => [JSON.stringify(["image", "source", `/${i}.png`, "ImageRotateFlow.degrees"]), { value: "cw180" }]));
+  const saved = Object.fromEntries(Array.from({ length: 498 }, (_, i) => [JSON.stringify(["image", "source", `/${i}.png`, "ImageRotateFlow.degrees"]), { value: "cw180" }]));
   const values = new Map([[v2Key, JSON.stringify({ version: 2, entries: saved })]]);
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => values.get(key) ?? null,
@@ -343,4 +343,76 @@ it("an Image draft saved before selection existed restores with its operation an
     cleanup();
     vi.unstubAllGlobals();
   }
+});
+
+function stubDrafts(entries: Record<string, { value: unknown }>) {
+  const v2Key = "goop.workspace-drafts.v2";
+  const values = new Map([[v2Key, JSON.stringify({ version: 2, entries })]]);
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  });
+  return () => (JSON.parse(values.get(v2Key) ?? "{}") as { entries: Record<string, { value: unknown }> }).entries;
+}
+
+it("visiting Image and choosing an image saves no selection, so older Goop versions still read the drafts", async () => {
+  const stored = stubDrafts({ [JSON.stringify(["convert", "PdfFlow.op"])]: { value: "split" } });
+  vi.resetModules();
+  try {
+    const { default: FreshImagePage } = await import("@/pages/ImagePage");
+    render(<MemoryRouter><FreshImagePage /></MemoryRouter>);
+    await add("/a.jpg", "/b.jpg");
+    selectImage("a.jpg");
+    expect(Object.keys(stored()).filter(key => key.includes("ImagePage.selected"))).toEqual([]);
+    expect(stored()[JSON.stringify(["convert", "PdfFlow.op"])]).toEqual({ value: "split" });
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("a full saved workspace still saves a changed Image operation", async () => {
+  const opKey = JSON.stringify(["image", "ImagePage.op"]);
+  const stored = stubDrafts({
+    [JSON.stringify(["image", "ImagePage.files"])]: { value: ["/a.jpg"] },
+    [opKey]: { value: "rotate" },
+    ...Object.fromEntries(Array.from({ length: 498 }, (_, i) => [JSON.stringify(["image", "source", `/draft-${i}.jpg`, "ImageRotateFlow.degrees"]), { value: "cw180" }])),
+  });
+  vi.resetModules();
+  try {
+    const drafts = await import("@/store/workspaceDrafts");
+    const { default: FreshImagePage } = await import("@/pages/ImagePage");
+    const persistence = renderHook(() => drafts.useDraftPersistence());
+    render(<MemoryRouter><FreshImagePage /></MemoryRouter>);
+    await screen.findByRole("button", { name: "Remove a.jpg" });
+    chooseOperation("Resize");
+    expect(stored()[opKey]).toEqual({ value: "resize" });
+    expect(persistence.result.current.kind).toBe("ok");
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("the chosen image stays chosen when Image is left and opened again", async () => {
+  const first = page();
+  await add("/a.jpg", "/b.jpg");
+  selectImage("a.jpg");
+  first.unmount();
+  page();
+  expect(pressed("a.jpg")).toBe("true");
+  expect(screen.getByText("Applies to a.jpg")).toBeTruthy();
+});
+
+it("images with the same name show their full paths in the list and the scope", async () => {
+  page();
+  mocks.open.mockResolvedValueOnce(["/photos/export.jpg", "/downloads/export.jpg"]);
+  fireEvent.click(screen.getByRole("button", { name: "Pick images…" }));
+  await screen.findByRole("button", { name: "/downloads/export.jpg" });
+  expect(screen.getByText("Applies to /downloads/export.jpg")).toBeTruthy();
+  selectImage("/photos/export.jpg");
+  expect(pressed("/photos/export.jpg")).toBe("true");
+  expect(screen.getByText("Applies to /photos/export.jpg")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove /photos/export.jpg" })).toBeTruthy();
 });
