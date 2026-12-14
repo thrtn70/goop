@@ -105,8 +105,15 @@ case "$TARGET" in
       "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-8.1.2-essentials_build.zip" \
       "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec" \
       /tmp/ffmpeg.zip
-    unzip -p /tmp/ffmpeg.zip '*/bin/ffmpeg.exe' > "$OUT_DIR/ffmpeg-$TARGET.exe"
-    unzip -p /tmp/ffmpeg.zip '*/bin/ffprobe.exe' > "$OUT_DIR/ffprobe-$TARGET.exe"
+    # 7z isn't on Git Bash's PATH by default, and windows-latest no longer
+    # ships unzip; use the absolute path the runner ships 7-Zip at.
+    SEVENZIP="/c/Program Files/7-Zip/7z.exe"
+    [ -x "$SEVENZIP" ] || { echo "7-Zip not found at $SEVENZIP"; exit 1; }
+    rm -rf /tmp/ffmpeg_extract
+    "$SEVENZIP" x /tmp/ffmpeg.zip -o/tmp/ffmpeg_extract -y > /dev/null
+    cp /tmp/ffmpeg_extract/*/bin/ffmpeg.exe "$OUT_DIR/ffmpeg-$TARGET.exe"
+    cp /tmp/ffmpeg_extract/*/bin/ffprobe.exe "$OUT_DIR/ffprobe-$TARGET.exe"
+    rm -rf /tmp/ffmpeg.zip /tmp/ffmpeg_extract
     # yt-dlp
     fetch_verified \
       "https://github.com/yt-dlp/yt-dlp/releases/download/${YT_DLP_VERSION}/yt-dlp.exe" \
@@ -122,9 +129,6 @@ case "$TARGET" in
       "7e81126cb545e62e7ce9c92b5f11390c76c6321d25b049fdaf9aa6c6fc4eac4f" \
       /tmp/gs.exe
     rm -rf /tmp/gs_extract
-    # 7z isn't on Git Bash's PATH by default; use the absolute path the
-    # windows-latest runner ships with.
-    SEVENZIP="/c/Program Files/7-Zip/7z.exe"
     "$SEVENZIP" x /tmp/gs.exe -o/tmp/gs_extract -y > /dev/null
     # Layout inside the extract: bin/gswin64c.exe + Resource/ + lib/ at root.
     cp "/tmp/gs_extract/bin/gswin64c.exe" "$OUT_DIR/gs-$TARGET.exe"
