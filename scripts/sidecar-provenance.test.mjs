@@ -50,3 +50,24 @@ test("Ghostscript resources are replaced on every run", () => {
     /rm -rf "\$OUT_DIR\/gs-resources"\n\s+GS_SHARE="\$GS_PREFIX\/share\/ghostscript"/,
   );
 });
+
+test("the Windows fetch unpacks ffmpeg with the runner's 7-Zip, not unzip", () => {
+  const start = script.indexOf("\n  x86_64-pc-windows-msvc)\n");
+  assert.notEqual(start, -1, "missing the Windows target");
+  const end = script.indexOf("\n    ;;\n", start);
+  const windows = script
+    .slice(start, end)
+    .split("\n")
+    .filter((line) => !/^\s*#/.test(line))
+    .join("\n");
+  assert.doesNotMatch(windows, /\bunzip\b/, "windows-latest does not ship unzip");
+  assert.match(windows, /^ {4}"\$SEVENZIP" x \/tmp\/ffmpeg\.zip -o\/tmp\/ffmpeg_extract -y > \/dev\/null$/m);
+  for (const tool of ["ffmpeg", "ffprobe"]) {
+    assert.match(windows, new RegExp(`cp /tmp/ffmpeg_extract/\\*/bin/${tool}\\.exe "\\$OUT_DIR/${tool}-\\$TARGET\\.exe"`));
+  }
+  assert.match(windows, /^ {4}rm -rf \/tmp\/ffmpeg\.zip \/tmp\/ffmpeg_extract$/m);
+  assert.ok(
+    windows.indexOf('SEVENZIP="/c/Program Files/7-Zip/7z.exe"') < windows.indexOf('"$SEVENZIP" x /tmp/ffmpeg.zip'),
+    "7-Zip must be located before ffmpeg is unpacked",
+  );
+});
