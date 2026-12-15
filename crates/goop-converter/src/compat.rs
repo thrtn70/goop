@@ -435,8 +435,8 @@ fn plan_avi(vcodec: Option<&str>, acodec: Option<&str>) -> Plan {
 ///
 /// Deliberately ffmpeg's built-in `mpeg4` encoder rather than `libxvid`,
 /// which this named previously: libxvid is an external GPL library that
-/// has to be compiled in, and the two prebuilt sidecars disagree about
-/// it — gyan's Windows build carries it, the osxexperts macOS build does
+/// has to be compiled in, and the two sidecar builds disagree about
+/// it — gyan's Windows build carries it, the macOS build Goop makes does
 /// not. Every AVI conversion needing a video encode — which is
 /// essentially all of them, h.264 being the norm — died on macOS with
 /// "Unknown encoder 'libxvid'". `mpeg4` is part of libavcodec itself, so

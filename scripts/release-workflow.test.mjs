@@ -435,12 +435,176 @@ test("the signed in-bundle yt-dlp must clear the floors before assets are staged
   );
 });
 
+test("the signed app must carry the exact license texts before assets are staged", () => {
+  const verify = namedStep(job("build"), "Verify signed sidecars run (macOS)");
+  assert.match(verify, /^ {10}node scripts\/check-bundled-licences\.mjs --app "\$APP"$/m);
+});
+
 test("both quality gates run the yt-dlp runtime checker and pin tests", () => {
   const prePush = readFileSync(new URL("./pre-push.sh", import.meta.url), "utf8");
-  for (const suite of ["check-yt-dlp-runtime", "sidecar-provenance"]) {
+  for (const suite of ["check-yt-dlp-runtime", "sidecar-provenance", "sidecar-licences"]) {
     assert.match(prePush, new RegExp(`node --test scripts/${suite}\\.test\\.mjs`));
     assert.match(auditJob("web"), new RegExp(`^ {6}- run: node --test scripts/${suite}\\.test\\.mjs$`, "m"));
   }
+});
+
+// Each step of a workflow that runs commands: the command lines it executes,
+// comments and blank lines dropped, and whether the step runs only on macOS.
+function workflowRunSteps(text) {
+  const rows = text.split("\n");
+  const indentOf = (line) => line.length - line.trimStart().length;
+  const steps = [];
+  rows.forEach((line, index) => {
+    const run = line.match(/^( *)(- )?run: ?(.*)$/);
+    if (!run) return;
+    const keyIndent = run[1].length + (run[2] ? 2 : 0);
+    const stepIndent = run[2] ? run[1].length : keyIndent - 2;
+    const isStepStart = (row) => row.startsWith(`${" ".repeat(stepIndent)}- `);
+    let start = index;
+    while (start > 0 && !isStepStart(rows[start])) start -= 1;
+    let end = index + 1;
+    while (
+      end < rows.length &&
+      !isStepStart(rows[end]) &&
+      (rows[end].trim() === "" || indentOf(rows[end]) > stepIndent)
+    ) {
+      end += 1;
+    }
+    let commands = [run[3]];
+    if (/^[|>][-+]?$/.test(run[3])) {
+      commands = [];
+      for (const row of rows.slice(index + 1)) {
+        if (row.trim() !== "" && indentOf(row) <= keyIndent) break;
+        commands.push(row);
+      }
+    }
+    steps.push({
+      commands: commands.map((command) => command.replace(/(^|\s)#.*$/, "").trim()).filter(Boolean),
+      macOS:
+        jobRunners(rows, index).some((runner) => runner.startsWith("macos-")) &&
+        rows.slice(start, end).some((row) => /^ *if: runner\.os == 'macOS'$/.test(row)),
+    });
+  });
+  return steps;
+}
+
+// The runners of the job holding the given row: its runs-on value, or the
+// matrix's os list when runs-on names matrix.os.
+function jobRunners(rows, index) {
+  let start = index;
+  while (start >= 0 && !/^ {2}[\w-]+:$/.test(rows[start])) start -= 1;
+  if (start < 0) return [];
+  let end = start + 1;
+  while (end < rows.length && !/^ {0,2}\S/.test(rows[end])) end += 1;
+  const job = rows.slice(start + 1, end);
+  const runsOn = job.map((row) => row.match(/^ {4}runs-on: (.+)$/)).find(Boolean)?.[1].trim();
+  if (!runsOn) return [];
+  if (!/\$\{\{\s*matrix\.os\s*\}\}/.test(runsOn)) return [runsOn];
+  const os = job.map((row) => row.match(/^ {8}os: \[(.*)\]$/)).find(Boolean)?.[1];
+  return os ? os.split(",").map((runner) => runner.trim()) : [];
+}
+
+// A command runs a suite when node --test is given it, or when it is executed
+// directly or through a shell.
+function invokes(command, suite) {
+  const words = command.split(/\s+/).map((word) => word.replace(/^\.\//, ""));
+  if (words[0] === "node") return words.includes("--test") && words.includes(suite);
+  if (words[0] === "bash" || words[0] === "sh") return words[1] === suite;
+  return words[0] === suite;
+}
+
+function runsSuite(steps, suite, { macOS = false } = {}) {
+  return steps.some((step) => (!macOS || step.macOS) && step.commands.some((command) => invokes(command, suite)));
+}
+
+test("a suite named only in a workflow comment does not count as run", () => {
+  const steps = workflowRunSteps(
+    [
+      "jobs:",
+      "  checks:",
+      "    strategy:",
+      "      matrix:",
+      "        os: [macos-15, windows-latest]",
+      "    runs-on: ${{ matrix.os }}",
+      "    steps:",
+      "      # - run: node --test scripts/commented.test.mjs",
+      "      - run: node --test scripts/plain.test.mjs",
+      "      - name: On macOS",
+      "        if: runner.os == 'macOS'",
+      "        run: |",
+      "          # node --test scripts/inside-comment.test.mjs",
+      "          node --test scripts/mac.test.mjs",
+      "      - name: Elsewhere",
+      "        run: node --test scripts/other.test.mjs",
+    ].join("\n"),
+  );
+  assert.equal(runsSuite(steps, "scripts/commented.test.mjs"), false);
+  assert.equal(runsSuite(steps, "scripts/inside-comment.test.mjs"), false);
+  assert.equal(runsSuite(steps, "scripts/plain.test.mjs"), true);
+  assert.equal(runsSuite(steps, "scripts/plain.test.mjs", { macOS: true }), false);
+  assert.equal(runsSuite(steps, "scripts/mac.test.mjs", { macOS: true }), true);
+  assert.equal(runsSuite(steps, "scripts/other.test.mjs", { macOS: true }), false);
+});
+
+test("a suite named after a shell comment or outside a test command does not count as run", () => {
+  const steps = workflowRunSteps(
+    [
+      "jobs:",
+      "  web:",
+      "    runs-on: ubuntu-22.04",
+      "    steps:",
+      "      - run: |",
+      "          command -v brew # node --test scripts/trailing.test.mjs",
+      "          echo scripts/echoed.test.mjs",
+      "          node --test scripts/real.test.mjs # and a note",
+      "          ./scripts/direct.test.sh",
+    ].join("\n"),
+  );
+  assert.equal(runsSuite(steps, "scripts/trailing.test.mjs"), false);
+  assert.equal(runsSuite(steps, "scripts/echoed.test.mjs"), false);
+  assert.equal(runsSuite(steps, "scripts/real.test.mjs"), true);
+  assert.equal(runsSuite(steps, "scripts/direct.test.sh"), true);
+});
+
+test("a macOS-only step counts as run on macOS only in a job with a macOS runner", () => {
+  const macStep = [
+    "    steps:",
+    "      - name: On macOS",
+    "        if: runner.os == 'macOS'",
+    "        run: node --test scripts/mac.test.mjs",
+  ];
+  const withRunner = (runner) => workflowRunSteps(["jobs:", "  smoke:", ...runner, ...macStep].join("\n"));
+  const ran = (steps) => runsSuite(steps, "scripts/mac.test.mjs", { macOS: true });
+  assert.equal(ran(withRunner(["    runs-on: macos-15"])), true);
+  assert.equal(ran(withRunner(["    runs-on: ubuntu-22.04"])), false);
+  assert.equal(
+    ran(withRunner(["    strategy:", "      matrix:", "        os: [windows-latest]", "    runs-on: ${{ matrix.os }}"])),
+    false,
+  );
+  assert.equal(
+    ran(withRunner(["    strategy:", "      matrix:", "        os: [macos-15, windows-latest]", "    runs-on: ${{ matrix.os }}"])),
+    true,
+  );
+});
+
+test("the hosted audit runs every suite the local gate runs", () => {
+  // The local gate is a git hook and can be skipped; a suite only it runs is
+  // a check nobody is made to pass.
+  const prePush = readFileSync(new URL("./pre-push.sh", import.meta.url), "utf8");
+  const suites = [...new Set(prePush.match(/scripts\/[\w.-]+\.test\.(?:mjs|sh)/g))];
+  assert.ok(suites.length > 20, "pre-push.sh lists its suites");
+  const steps = workflowRunSteps(auditWorkflow);
+  const missing = suites.filter((suite) => !runsSuite(steps, suite));
+  assert.deepEqual(missing, [], "suites pre-push.sh runs that no audit.yml step executes");
+
+  // A suite that tells macOS from other platforms skips some cases elsewhere,
+  // so the Linux web job alone leaves those cases unrun.
+  const platformGated = suites.filter((suite) =>
+    /process\.platform\s*[!=]==?\s*["']darwin["']/.test(readFileSync(new URL(`../${suite}`, import.meta.url), "utf8")),
+  );
+  assert.ok(platformGated.includes("scripts/sidecar-recipe-lister.test.mjs"), "finds the macOS-gated suites");
+  const notOnMac = platformGated.filter((suite) => !runsSuite(steps, suite, { macOS: true }));
+  assert.deepEqual(notOnMac, [], "macOS-gated suites no macOS audit step runs");
 });
 
 test("a manual rehearsal builds the signed package but can never publish", () => {
@@ -942,6 +1106,39 @@ test("every tesseract cache carries the floor and the build script, and is resto
   assert.equal(cached.length, jobs.length, "a tesseract cache outside these jobs would need the same key");
 });
 
+// scripts/build-ffmpeg-macos.sh builds ffmpeg and ffprobe inside
+// fetch-sidecars.sh. The build links only Apple's system libraries, so the
+// floor and the script, which holds every source pin, are the whole key. A
+// release restores no cache, so it builds FFmpeg from its pinned sources every
+// time.
+const ffmpegCacheKey =
+  "ffmpeg-${{ runner.os }}-macos-${{ steps.macos-floor.outputs.version }}-" +
+  "${{ hashFiles('scripts/build-ffmpeg-macos.sh') }}";
+
+test("the FFmpeg cache carries the floor and the build script, and is restored before the sidecars are fetched", () => {
+  const list = steps(auditJob("sidecar-smoke"));
+  const cacheAt = list.findIndex((step) => /^ {10}path: \.ffmpeg-deps$/m.test(step));
+  assert.notEqual(cacheAt, -1, "audit sidecar-smoke has no FFmpeg cache");
+  const cache = list[cacheAt];
+  assert.ok(cache.split("\n").includes(`          key: ${ffmpegCacheKey}`), `cache key:\n${cache}`);
+  assert.match(cache, macosStepGuard);
+  const floorAt = list.findIndex((step) => /^ {8}id: macos-floor$/m.test(step));
+  assert.ok(floorAt !== -1 && floorAt < cacheAt, "the floor must be read before the cache is restored");
+  const fetchAt = list.findIndex((step) => step.includes("      - name: Fetch sidecars\n"));
+  assert.ok(fetchAt !== -1 && cacheAt < fetchAt, "the build must be restored before fetch-sidecars.sh runs");
+  const cached = `${workflow}\n${auditWorkflow}`.match(/^ {10}path: \.ffmpeg-deps$/gm) ?? [];
+  assert.equal(cached.length, 1, "an FFmpeg cache anywhere else would need the same key, and a release must not restore one");
+});
+
+test("both quality gates run the FFmpeg build tests, and audit runs them on macOS too", () => {
+  const prePush = readFileSync(new URL("./pre-push.sh", import.meta.url), "utf8");
+  assert.match(prePush, /node --test scripts\/ffmpeg-build\.test\.mjs/);
+  assert.match(auditJob("web"), /- run: node --test scripts\/ffmpeg-build\.test\.mjs/);
+  const step = namedStep(auditJob("sidecar-smoke"), "FFmpeg build tests (macOS)");
+  assert.match(step, macosStepGuard);
+  assert.match(step, /^ {8}run: node --test scripts\/ffmpeg-build\.test\.mjs$/m);
+});
+
 test("both quality gates run the tesseract build tests, and audit runs them on macOS too", () => {
   const prePush = readFileSync(new URL("./pre-push.sh", import.meta.url), "utf8");
   assert.match(prePush, /node --test scripts\/tesseract-build\.test\.mjs/);
@@ -995,11 +1192,12 @@ test("Windows audit records fresh-process HEIC preview memory evidence", () => {
 
 const version = "0.3.11";
 const replacementCandidateVersion = "0.3.11";
-const installers = [
+const published = [
   `Goop_${version}_aarch64.dmg`,
   "Goop_aarch64.app.tar.gz",
+  `Goop_${version}_sidecar-sources.tar`,
 ];
-const expectedAssets = [...installers, ...installers.map((name) => `${name}.sha256`)].sort();
+const expectedAssets = [...published, ...published.map((name) => `${name}.sha256`)].sort();
 const require = createRequire(import.meta.url);
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
@@ -1074,7 +1272,7 @@ async function exercisePublish({
   try {
     const root = "release-input/macos";
     mkdirSync(join(directory, root), { recursive: true });
-    for (const [index, name] of installers.entries()) {
+    for (const [index, name] of published.entries()) {
       const bytes = Buffer.from(`installer:${name}`);
       if (missingAsset !== name) writeFileSync(join(directory, root, name), bytes);
       const hash = createHash("sha256").update(bytes).digest("hex");
@@ -1461,4 +1659,35 @@ test("an unreadable bundled file is reported, never fatal", needsMacTools, () =>
   const run = runFloorCheck({ bundled: { ...bundledBinaries, "notes.txt": "not a binary\n" } });
   assert.equal(run.status, 0, run.log);
   assert.match(run.log, /^notes\.txt +no macOS build version$/m);
+});
+
+// SIDECAR-SOURCES.txt in the app sends users to Goop_<version>_sidecar-sources.tar
+// on the release page, so every release must build that tar from the sidecars
+// it bundles and publish it beside the installers.
+test("the release collects, stages and publishes the sidecar source bundle", () => {
+  const build = job("build");
+  const collectStep = namedStep(build, "Collect sidecar sources");
+  assert.match(collectStep, macosStepGuard);
+  assert.match(collectStep, /^ {10}GALLERY_DL_PYTHON: \$\{\{ steps\.python\.outputs\.python-version \}\}$/m);
+  assert.match(
+    collectStep,
+    /^ {8}run: \.\/scripts\/collect-sidecar-sources\.sh "\$RUNNER_TEMP\/sidecar-sources\.tar"$/m,
+  );
+
+  const at = (needle) => {
+    const index = build.indexOf(needle);
+    assert.notEqual(index, -1, `missing ${needle}`);
+    return index;
+  };
+  assert.ok(at("- name: Fetch sidecars") < at("- name: Collect sidecar sources"), "it reads what the fetch left");
+  assert.ok(
+    at("- name: Collect sidecar sources") < at("tauri-apps/tauri-action@"),
+    "an unmatched source stops the release before the long build",
+  );
+
+  const stage = runBlock(namedStep(build, "Stage release assets"));
+  assert.match(stage, /\[ -s "\$sources" \] \|\| \{ echo "::error::missing sidecar source bundle/);
+  assert.match(stage, /cp "\$sources" "release-assets\/Goop_\$\{RELEASE_VERSION\}_sidecar-sources\.tar"/);
+  assert.match(runBlock(namedStep(build, "SHA-256 the staged assets")), /\[ "\$count" -eq 3 \]/);
+  assert.ok(expectedAssets.includes(`Goop_${version}_sidecar-sources.tar.sha256`));
 });

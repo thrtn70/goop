@@ -133,6 +133,22 @@ store_in_download_cache() {
   return 1
 }
 
+# keep_downloads_recorded_in adds the source digests a build record lists to
+# FETCH_VERIFIED_DIGESTS. A build script run as a child process verifies its
+# own downloads, and those digests never reach this shell, so without this
+# the final prune would drop them. Each record line is name|version|sha256
+# (FFmpeg) or name version sha256 (Tesseract); a third field that is not a
+# lowercase SHA-256 is ignored, so "script <sha256>" lines are never kept.
+keep_downloads_recorded_in() {
+  local record="$1" digest=""
+  [ -f "$record" ] || return 0
+  while IFS='| ' read -r _ _ digest _; do
+    if is_sha256_name "$digest"; then
+      FETCH_VERIFIED_DIGESTS="$FETCH_VERIFIED_DIGESTS $digest"
+    fi
+  done < "$record"
+}
+
 # Remove every cache entry this run did not verify. When the exact cache key
 # misses, CI restores the newest older snapshot instead, so without this a
 # superseded pin would be carried forward and saved again forever. Only the

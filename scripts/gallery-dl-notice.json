@@ -1,0 +1,295 @@
+{
+  "header": "THIRD-PARTY LICENSES\n\nThis file holds the license texts of the third-party components frozen into\nthe macOS gallery-dl program, which Goop builds with PyInstaller from the\nreleased source. gallery-dl itself is licensed under GPL-2.0; its text is\nGPL-2.0.txt in this folder. The source of gallery-dl and of every component\nbelow, as frozen into the program, is in the release's source bundle;\nSIDECAR-SOURCES.txt in this folder says where to find it.\n\nThe program also uses libraries that are part of macOS (zlib, bzip2, libffi,\nexpat and libedit). Those come with the operating system and are not\nincluded in the program.\n",
+  "sections": [
+    {
+      "name": "Python",
+      "spdx": "PSF-2.0",
+      "url": "https://www.python.org/",
+      "sha256": "b0e25a78cffb43f4d92de8b61ccfa1f1f98ecbc22330b54b5251e7b6ba010231",
+      "texts": [
+        {
+          "archive": "Python-3.14.6.tar.xz",
+          "member": "Python-3.14.6/LICENSE"
+        }
+      ]
+    },
+    {
+      "name": "Python (incorporated software)",
+      "spdx": "various",
+      "url": "https://docs.python.org/3/license.html",
+      "sha256": "10786818efccbce61d0540cc253fa9b256f18cda42e173c8439750545570bd8b",
+      "texts": [
+        {
+          "archive": "Python-3.14.6.tar.xz",
+          "member": "Python-3.14.6/Doc/license.rst",
+          "extract": "python-incorporated"
+        }
+      ]
+    },
+    {
+      "name": "OpenSSL",
+      "spdx": "Apache-2.0",
+      "url": "https://www.openssl.org/",
+      "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+      "texts": [
+        {
+          "archive": "openssl-3.5.7.tar.gz",
+          "member": "openssl-3.5.7/LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "name": "SQLite",
+      "spdx": "Public Domain",
+      "url": "https://www.sqlite.org/",
+      "sha256": "06545a6ec25fbbff6c62f205f94a35be49e38f33bea827a8cfb07d7b82e4b083",
+      "texts": [
+        {
+          "archive": "sqlite-autoconf-3500400.tar.gz",
+          "member": "sqlite-autoconf-3500400/sqlite3.h",
+          "extract": "sqlite-blessing"
+        }
+      ]
+    },
+    {
+      "name": "liblzma (XZ Utils)",
+      "spdx": "Public Domain",
+      "url": "https://tukaani.org/xz/",
+      "sha256": "48398016e20f91676c11e50d5066d2668afda3c161a75dcfd47311f52f220f14",
+      "texts": [
+        {
+          "archive": "xz-5.2.3.tar.gz",
+          "member": "xz-5.2.3/COPYING"
+        }
+      ]
+    },
+    {
+      "name": "mpdecimal",
+      "spdx": "BSD-2-Clause",
+      "url": "https://www.bytereef.org/mpdecimal/",
+      "sha256": "dba079e24a0286052f9f36a5e0b4f6cc95bc83ada657eb26bef8c0b6473f6512",
+      "texts": [
+        {
+          "archive": "mpdecimal-4.0.1.tar.gz",
+          "member": "mpdecimal-4.0.1/COPYRIGHT.txt"
+        }
+      ]
+    },
+    {
+      "name": "zstd",
+      "spdx": "BSD-3-Clause",
+      "url": "https://github.com/facebook/zstd",
+      "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+      "texts": [
+        {
+          "archive": "zstd-1.5.7.tar.gz",
+          "member": "zstd-1.5.7/LICENSE"
+        }
+      ]
+    },
+    {
+      "name": "certifi",
+      "spdx": "MPL-2.0",
+      "url": "https://github.com/certifi/python-certifi",
+      "sha256": "e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7",
+      "texts": [
+        {
+          "archive": "certifi-2026.10.23.tar.gz",
+          "member": "certifi-2026.10.23/LICENSE"
+        }
+      ]
+    },
+    {
+      "name": "charset-normalizer",
+      "spdx": "MIT",
+      "url": "https://github.com/jawah/charset_normalizer",
+      "sha256": "6d0d41bfe170ac6c7dc248c9a63e254d0fb45a60d50a8257d0af92c6e249b887",
+      "texts": [
+        {
+          "archive": "charset_normalizer-3.5.1.tar.gz",
+          "member": "charset_normalizer-3.5.1/LICENSE"
+        }
+      ]
+    },
+    {
+      "name": "idna",
+      "spdx": "BSD-3-Clause",
+      "url": "https://github.com/kjd/idna",
+      "sha256": "1a9a4f0e3d479a27240ddd59a9137a66ab4a0f9dfdc8ca6188cc0bfd85187f04",
+      "texts": [
+        {
+          "archive": "idna-3.19.tar.gz",
+          "member": "idna-3.19/LICENSE.md"
+        }
+      ]
+    },
+    {
+      "name": "requests",
+      "spdx": "Apache-2.0",
+      "url": "https://requests.readthedocs.io/",
+      "sha256": "25916d43487d0a8b8e7a88052562a1a436186e8c1eb452e6c78d57b459875259",
+      "texts": [
+        {
+          "archive": "requests-2.34.2.tar.gz",
+          "member": "requests-2.34.2/NOTICE"
+        },
+        {
+          "archive": "requests-2.34.2.tar.gz",
+          "member": "requests-2.34.2/LICENSE"
+        }
+      ]
+    },
+    {
+      "name": "urllib3",
+      "spdx": "MIT",
+      "url": "https://github.com/urllib3/urllib3",
+      "sha256": "130e3a64d5fdd5d096a752694634a7d9df284469de86e5732100268041e3d686",
+      "texts": [
+        {
+          "archive": "urllib3-2.8.0.tar.gz",
+          "member": "urllib3-2.8.0/LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "name": "packaging",
+      "spdx": "Apache-2.0 OR BSD-2-Clause",
+      "url": "https://github.com/pypa/packaging",
+      "sha256": "02713059a2ecbc1c63914a918b7ec18ec15368a195699fddbfe940753913a2c4",
+      "texts": [
+        {
+          "archive": "packaging-26.3.tar.gz",
+          "member": "packaging-26.3/LICENSE"
+        },
+        {
+          "archive": "packaging-26.3.tar.gz",
+          "member": "packaging-26.3/LICENSE.BSD"
+        }
+      ]
+    },
+    {
+      "name": "setuptools",
+      "spdx": "MIT",
+      "url": "https://github.com/pypa/setuptools",
+      "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741",
+      "texts": [
+        {
+          "archive": "setuptools-84.0.0.tar.gz",
+          "member": "setuptools-84.0.0/LICENSE"
+        }
+      ]
+    },
+    {
+      "name": "backports.tarfile (vendored in setuptools)",
+      "spdx": "MIT",
+      "url": "https://github.com/jaraco/backports.tarfile",
+      "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741",
+      "texts": [
+        {
+          "archive": "setuptools-84.0.0.tar.gz",
+          "member": "setuptools-84.0.0/setuptools/_vendor/backports.tarfile-1.2.0.dist-info/LICENSE"
+        }
+      ]
+    },
+    {
+      "name": "jaraco.context (vendored in setuptools)",
+      "spdx": "MIT",
+      "url": "https://github.com/jaraco/jaraco.context",
+      "sha256": "9755a18519666e5f0f4cae3daad3d7012bcae48a600b31237d75e9fe134e6683",
+      "texts": [
+        {
+          "archive": "setuptools-84.0.0.tar.gz",
+          "member": "setuptools-84.0.0/setuptools/_vendor/jaraco_context-6.1.0.dist-info/licenses/LICENSE"
+        }
+      ]
+    },
+    {
+      "name": "jaraco.functools (vendored in setuptools)",
+      "spdx": "MIT",
+      "url": "https://github.com/jaraco/jaraco.functools",
+      "sha256": "5a57cb4db85e2a2dd88c290628908add57e3451449e0a9a71fdfb38776fd759d",
+      "texts": [
+        {
+          "archive": "setuptools-84.0.0.tar.gz",
+          "member": "setuptools-84.0.0/setuptools/_vendor/jaraco_functools-4.4.0.dist-info/licenses/LICENSE"
+        }
+      ]
+    },
+    {
+      "name": "jaraco.text (vendored in setuptools)",
+      "spdx": "MIT",
+      "url": "https://github.com/jaraco/jaraco.text",
+      "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741",
+      "texts": [
+        {
+          "archive": "setuptools-84.0.0.tar.gz",
+          "member": "setuptools-84.0.0/setuptools/_vendor/jaraco.text-4.0.0.dist-info/LICENSE"
+        }
+      ]
+    },
+    {
+      "name": "more-itertools (vendored in setuptools)",
+      "spdx": "MIT",
+      "url": "https://github.com/more-itertools/more-itertools",
+      "sha256": "09f1c8c9e941af3e584d59641ea9b87d83c0cb0fd007eb5ef391a7e2643c1a46",
+      "texts": [
+        {
+          "archive": "setuptools-84.0.0.tar.gz",
+          "member": "setuptools-84.0.0/setuptools/_vendor/more_itertools-10.8.0.dist-info/licenses/LICENSE"
+        }
+      ]
+    },
+    {
+      "name": "packaging (vendored in setuptools)",
+      "spdx": "Apache-2.0 OR BSD-2-Clause",
+      "url": "https://github.com/pypa/packaging",
+      "sha256": "02713059a2ecbc1c63914a918b7ec18ec15368a195699fddbfe940753913a2c4",
+      "texts": [
+        {
+          "archive": "setuptools-84.0.0.tar.gz",
+          "member": "setuptools-84.0.0/setuptools/_vendor/packaging-26.0.dist-info/licenses/LICENSE"
+        },
+        {
+          "archive": "setuptools-84.0.0.tar.gz",
+          "member": "setuptools-84.0.0/setuptools/_vendor/packaging-26.0.dist-info/licenses/LICENSE.BSD"
+        }
+      ]
+    },
+    {
+      "name": "tomli (vendored in setuptools)",
+      "spdx": "MIT",
+      "url": "https://github.com/hukkin/tomli",
+      "sha256": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe",
+      "texts": [
+        {
+          "archive": "setuptools-84.0.0.tar.gz",
+          "member": "setuptools-84.0.0/setuptools/_vendor/tomli-2.4.0.dist-info/licenses/LICENSE"
+        }
+      ]
+    },
+    {
+      "name": "wheel (vendored in setuptools)",
+      "spdx": "MIT",
+      "url": "https://github.com/pypa/wheel",
+      "sha256": "30c23618679108f3e8ea1d2a658c7ca417bdfc891c98ef1a89fa4ff0c9828654",
+      "texts": [
+        {
+          "archive": "setuptools-84.0.0.tar.gz",
+          "member": "setuptools-84.0.0/setuptools/_vendor/wheel-0.46.3.dist-info/licenses/LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "name": "PyInstaller bootloader and runtime",
+      "spdx": "GPL-2.0-or-later WITH Bootloader-exception",
+      "url": "https://pyinstaller.org/",
+      "sha256": "dcf75fdb959db1e3b41c0f8505069d2ece781b5ec6b3d0a4d30975cfc6580245",
+      "texts": [
+        {
+          "archive": "pyinstaller-6.22.0.tar.gz",
+          "member": "pyinstaller-6.22.0/COPYING.txt"
+        }
+      ]
+    }
+  ]
+}

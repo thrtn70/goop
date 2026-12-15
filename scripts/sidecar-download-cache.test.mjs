@@ -17,7 +17,11 @@ const gitignore = read("../.gitignore");
 
 const cachePath = ".sidecar-downloads";
 const keyPrefix = "sidecar-downloads-v1-${{ runner.os }}-";
-const key = `${keyPrefix}\${{ hashFiles('scripts/fetch-sidecars.sh') }}`;
+// Every script whose pins feed the cache: fetch-sidecars.sh and the macOS
+// builds it runs. A pin-only change to any of them must change the key, or an
+// exact hit skips saving the newly verified archive.
+const pinScripts = ["fetch-sidecars.sh", "build-ffmpeg-macos.sh", "build-tesseract-macos.sh"];
+const key = `${keyPrefix}\${{ hashFiles(${pinScripts.map((name) => `'scripts/${name}'`).join(", ")}) }}`;
 const restoreId = "sidecar-downloads";
 
 function job(workflow, name) {
@@ -103,6 +107,13 @@ test("fetch-sidecars prunes the cache after its last download", () => {
   const prune = fetchScript.lastIndexOf("\nprune_download_cache\n");
   assert.notEqual(prune, -1, "fetch-sidecars.sh never prunes the download cache");
   assert.ok(prune > fetchScript.lastIndexOf("fetch_verified "), "pruning before a download would drop its entry");
+});
+
+test("the cache key covers every script fetch-sidecars runs that downloads pins", () => {
+  const run = [...fetchScript.matchAll(/scripts\/([a-z0-9-]+\.sh)"/g)].map((match) => match[1]);
+  const downloading = [...new Set(run)].filter((name) => /\bfetch_verified /.test(read(`./${name}`)));
+  assert.ok(downloading.includes("build-ffmpeg-macos.sh"), `expected the FFmpeg build among ${run}`);
+  for (const name of downloading) assert.ok(pinScripts.includes(name), `${name} downloads pins but is not in the cache key`);
 });
 
 test("the cache directory is never committed", () => {

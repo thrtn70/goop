@@ -75,7 +75,7 @@ This rewrites `shared/types/*.ts` from the Rust definitions. Commit the regenera
 
 Goop does not commit third-party binaries. `scripts/fetch-sidecars.sh` places reviewed artifacts under `src-tauri/bin/` from these upstream trust roots:
 
-- Gyan.dev for Windows ffmpeg/ffprobe and osxexperts.net for macOS arm64 ffmpeg/ffprobe.
+- Gyan.dev for Windows ffmpeg/ffprobe. macOS arm64 ffmpeg/ffprobe are built from pinned, SHA-256-checked source releases by `scripts/build-ffmpeg-macos.sh`.
 - GitHub releases for yt-dlp, Ghostscript, MuPDF tools, and Windows Tesseract; Codeberg releases for gallery-dl binaries.
 - Homebrew/core for the macOS Ghostscript, MuPDF tools, Tesseract, and their dynamic-library closures.
 - A hash-locked PyPI dependency set for the macOS gallery-dl PyInstaller build.

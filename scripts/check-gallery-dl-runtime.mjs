@@ -23,10 +23,10 @@
 // not report. 2: usage error.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const DEFAULT_REQUIREMENTS = fileURLToPath(new URL("./gallery-dl-macos-requirements.txt", import.meta.url));
@@ -49,7 +49,7 @@ const DEBUG_LINE = /^\[[^\]\n]+\]\[debug\] (Version|Python|requests|certifi) (.+
 const STDERR_CONTEXT_CHARS = 2_000;
 
 class UsageError extends Error {}
-class CheckError extends Error {}
+export class CheckError extends Error {}
 
 function parseOptions(argv) {
   let values;
@@ -109,16 +109,18 @@ function stderrContext(stderr) {
   return text.length > STDERR_CONTEXT_CHARS ? `…${text.slice(-STDERR_CONTEXT_CHARS)}` : text;
 }
 
-function runGalleryDl(binary, timeoutMs) {
+// Runs BINARY with PROBE (Python source) as its "globals" module and returns
+// what it wrote to stderr.
+export function runGalleryDl(binary, timeoutMs = DEFAULT_TIMEOUT_MS, probe = PROBE_MODULE) {
   if (!existsSync(binary)) throw new CheckError(`gallery-dl binary not found: ${binary}`);
   const home = mkdtempSync(join(tmpdir(), "goop-gallery-dl-home-"));
   try {
     // gallery-dl puts the probe's directory on sys.path, so give it its own.
     const probeDir = join(home, "probe");
     mkdirSync(probeDir);
-    const probe = join(probeDir, "goop_runtime_probe.py");
-    writeFileSync(probe, PROBE_MODULE);
-    const args = ["--config-ignore", "--verbose", "-o", `globals=${probe}`, "--list-modules"];
+    const probePath = join(probeDir, "goop_runtime_probe.py");
+    writeFileSync(probePath, probe);
+    const args = ["--config-ignore", "--verbose", "-o", `globals=${probePath}`, "--list-modules"];
     const result = spawnSync(binary, args, {
       encoding: "utf8",
       timeout: timeoutMs,
@@ -250,4 +252,6 @@ function main(argv) {
   }
 }
 
-process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  process.exitCode = main(process.argv.slice(2));
+}

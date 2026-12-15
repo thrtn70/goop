@@ -32,10 +32,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/macos-dylib-bundle.sh"
 # shellcheck disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/fetch-with-retry.sh"
 
-# Every direct download below is version/content-pinned. A source with no
-# immutable URL (the osxexperts arm64 builds) is still content-pinned: an
-# upstream replacement fails the build until its bytes are reviewed and this
-# digest is deliberately updated.
+# Every direct download below is version/content-pinned: an upstream
+# replacement fails the build until its bytes are reviewed and the digest is
+# deliberately updated.
 # The bundled yt-dlp binaries carry their own certifi and urllib3, which
 # change only with this pin. scripts/check-yt-dlp-runtime.mjs asks the fetched
 # binary which ones it imports and holds them to Goop's floors.
@@ -43,6 +42,10 @@ YT_DLP_VERSION="2026.10.26"
 YT_DLP_WINDOWS_SHA256="f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d"
 YT_DLP_MACOS_SHA256="0f922c15ccc0b83eefa1c8bc9104e434318c4bf16e408e1ee93b7745a6efe0aa"
 YT_DLP_PORTABLE_SHA256="e51e69e89489f199530f13d32a4342da3ddb2cf34842f364603a066db05afbf3"
+# The source release for the same version, which release.yml publishes in the
+# sidecar source bundle (scripts/collect-sidecar-sources.sh reads it here).
+# shellcheck disable=SC2034
+YT_DLP_SOURCE_SHA256="21f942d258d25cc4e60b4982a25c423460f0bebb835f38e6dfd1fcb140087f95"
 
 # Pinned gallery-dl release on Codeberg. gallery-dl publishes no macOS
 # binary and its own `--update` targets GitHub (which no longer hosts the
@@ -54,6 +57,12 @@ GALLERY_DL_VERSION="v1.32.19"
 GALLERY_DL_BASE="https://codeberg.org/mikf/gallery-dl/releases/download/${GALLERY_DL_VERSION}"
 GALLERY_DL_WINDOWS_SHA256="4dda3f14efbc8a8e616af1fc7e1e88d795995326b47692453e620117254dec18"
 GALLERY_DL_LINUX_SHA256="9662483cafa72f51ce4b2153aebd620256a9ab536218674b8794f7b3ece11c29"
+# gallery-dl's source release for the same version, published in the sidecar
+# source bundle (read by scripts/collect-sidecar-sources.sh).
+# shellcheck disable=SC2034
+GALLERY_DL_SOURCE_URL="https://files.pythonhosted.org/packages/1a/71/f233d60f40e37381f33590907f0884da453e46963112fb22f352dc1def26/gallery_dl-1.32.19.tar.gz"
+# shellcheck disable=SC2034
+GALLERY_DL_SOURCE_SHA256="63323bc1bc37b8ba25c19d2ef7a86158d1f79cccaee8d69dda907986f3f3e824"
 
 # Pinned MuPDF release. Artifex publishes Windows binaries on
 # ArtifexSoftware/mupdf-downloads only for select tags (some .x patch
@@ -192,27 +201,6 @@ case "$TARGET" in
     # exactly. (gs/tesseract binaries are rm'd at their own steps; only the
     # dylibs accumulate.)
     rm -f "$OUT_DIR"/*.dylib
-    # ffmpeg + ffprobe — osxexperts.net static arm64 builds. evermeet.cx's
-    # default getrelease URL served x86_64 binaries which ran under Rosetta
-    # and triggered Apple's Intel-deprecation warning. osxexperts.net
-    # explicitly publishes arm64 (Apple Silicon) static builds; verified via
-    # `lipo -archs` before switching. On 2026-12-04 osxexperts.net replaced
-    # its ffmpeg 7 zips with 9.1 and these names stopped resolving, so they
-    # come from fixed archive snapshots; the digests below are unchanged.
-    fetch_verified "https://web.archive.org/web/20260527053502id_/https://www.osxexperts.net/ffmpeg7arm.zip" \
-      "563111a239fe70d2e5c84a5382204a7d0bf0a332385a92a44baff36d313e27f2" \
-      /tmp/ffmpeg7arm.zip
-    unzip -o /tmp/ffmpeg7arm.zip -d /tmp/ffmpeg7arm/
-    mv /tmp/ffmpeg7arm/ffmpeg "$OUT_DIR/ffmpeg-$TARGET"
-    chmod +x "$OUT_DIR/ffmpeg-$TARGET"
-    rm -rf /tmp/ffmpeg7arm.zip /tmp/ffmpeg7arm/
-    fetch_verified "https://web.archive.org/web/20240417234054id_/https://www.osxexperts.net/ffprobe7arm.zip" \
-      "e5ae34ee2f0b3594892a695fd733646904bbc7eb40af3b359ed91538ddcb5513" \
-      /tmp/ffprobe7arm.zip
-    unzip -o /tmp/ffprobe7arm.zip -d /tmp/ffprobe7arm/
-    mv /tmp/ffprobe7arm/ffprobe "$OUT_DIR/ffprobe-$TARGET"
-    chmod +x "$OUT_DIR/ffprobe-$TARGET"
-    rm -rf /tmp/ffprobe7arm.zip /tmp/ffprobe7arm/
     # yt-dlp
     fetch_verified \
       "https://github.com/yt-dlp/yt-dlp/releases/download/${YT_DLP_VERSION}/yt-dlp_macos" \
@@ -234,6 +222,35 @@ case "$TARGET" in
         "$GS_BREW" install --quiet "$formula"
       fi
     }
+    # ffmpeg + ffprobe — built from pinned source by
+    # scripts/build-ffmpeg-macos.sh, statically linking only the libraries
+    # Goop uses. The build keeps every source archive in .ffmpeg-deps/sources,
+    # which release.yml publishes beside the installer as the GPL's complete
+    # corresponding source. Its build tools come from Homebrew.
+    for formula in cmake meson ninja pkgconf; do
+      ensure_reviewed_brew_formula "$formula"
+    done
+    "$(git rev-parse --show-toplevel)/scripts/build-ffmpeg-macos.sh"
+    # The build downloads its source archives in its own process, so the
+    # prune at the end would drop them from the audit cache. BUILD-INFO
+    # lists exactly the archives this build used.
+    keep_downloads_recorded_in "$(git rev-parse --show-toplevel)/.ffmpeg-deps/BUILD-INFO"
+    # The bundled licence notice for the libraries in this build must be the
+    # one its pinned sources print, so a pin bump cannot ship stale notices.
+    FFMPEG_NOTICES="$(mktemp)"
+    "$(git rev-parse --show-toplevel)/scripts/build-ffmpeg-macos.sh" --notices > "$FFMPEG_NOTICES"
+    if ! cmp -s "$FFMPEG_NOTICES" "$(git rev-parse --show-toplevel)/src-tauri/licenses/ffmpeg-THIRD_PARTY_LICENSES.txt"; then
+      rm -f "$FFMPEG_NOTICES"
+      echo "::error::src-tauri/licenses/ffmpeg-THIRD_PARTY_LICENSES.txt is out of date. Refresh it with: scripts/build-ffmpeg-macos.sh --notices > src-tauri/licenses/ffmpeg-THIRD_PARTY_LICENSES.txt" >&2
+      exit 1
+    fi
+    rm -f "$FFMPEG_NOTICES"
+    FFMPEG_PREFIX="$(git rev-parse --show-toplevel)/.ffmpeg-deps"
+    for name in ffmpeg ffprobe; do
+      rm -f "$OUT_DIR/$name-$TARGET"
+      cp "$FFMPEG_PREFIX/bin/$name" "$OUT_DIR/$name-$TARGET"
+      chmod +x "$OUT_DIR/$name-$TARGET"
+    done
     # tesseract — built from source for the declared macOS floor by
     # scripts/build-tesseract-macos.sh, because Homebrew's bottle is linked
     # for the macOS of the machine that built it (14.8.5 for 5.5.3 on
@@ -256,6 +273,9 @@ case "$TARGET" in
     }
     "$(git rev-parse --show-toplevel)/scripts/build-tesseract-macos.sh"
     TESS_PREFIX="$(git rev-parse --show-toplevel)/.tesseract-deps"
+    # Same as FFmpeg above: the build downloads the Tesseract archive in its
+    # own process, and its BUILD-INFO records that archive's digest.
+    keep_downloads_recorded_in "$(git rev-parse --show-toplevel)/.tesseract-deps/BUILD-INFO"
     TESS_ACTUAL_VERSION="$("$TESS_PREFIX/bin/tesseract" --version 2>&1 | awk 'NR == 1 { print $2 }')"
     [ "$TESS_ACTUAL_VERSION" = "$MACOS_TESSERACT_VERSION" ] || {
       echo "::error::Tesseract version drift: expected $MACOS_TESSERACT_VERSION, got $TESS_ACTUAL_VERSION" >&2
@@ -437,7 +457,7 @@ case "$TARGET" in
     # that faults on a user Mac which has never installed Rosetta — and drags
     # Apple's Intel-deprecation prompt in front of the ones that have.
     # ffmpeg/ffprobe are the known offender (evermeet.cx's getrelease silently
-    # served x86_64, which is why the fetch above moved to osxexperts.net) and
+    # served x86_64, which is why Goop moved to arm64 builds) and
     # they appear in no verification loop anywhere. But they are not the only
     # arch we do not choose: yt-dlp_macos is upstream's prebuilt binary, and
     # gallery-dl is PyInstaller-frozen against whatever python3 the runner

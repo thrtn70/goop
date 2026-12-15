@@ -51,27 +51,6 @@ test("Ghostscript resources are replaced on every run", () => {
   );
 });
 
-// 2026-12-04: osxexperts.net replaced its ffmpeg 7 arm64 zips with 9.1 and
-// the pinned URLs stopped resolving, so a fresh release fetch failed. The
-// archived snapshots serve the same bytes, held by the unchanged digests.
-test("macOS ffmpeg and ffprobe come from fixed archive snapshots with the reviewed digests", () => {
-  const pinned = (snapshot, file, digest) =>
-    `    fetch_verified "https://web.archive.org/web/${snapshot}id_/https://www.osxexperts.net/${file}.zip" \\\n` +
-    `      "${digest}" \\\n` +
-    `      /tmp/${file}.zip\n`;
-  assert.ok(
-    script.includes(
-      pinned("20260527053502", "ffmpeg7arm", "563111a239fe70d2e5c84a5382204a7d0bf0a332385a92a44baff36d313e27f2"),
-    ),
-  );
-  assert.ok(
-    script.includes(
-      pinned("20240417234054", "ffprobe7arm", "e5ae34ee2f0b3594892a695fd733646904bbc7eb40af3b359ed91538ddcb5513"),
-    ),
-  );
-  assert.doesNotMatch(script, /fetch_verified "https:\/\/osxexperts\.net\//);
-});
-
 test("the Windows fetch unpacks ffmpeg with the runner's 7-Zip, not unzip", () => {
   const start = script.indexOf("\n  x86_64-pc-windows-msvc)\n");
   assert.notEqual(start, -1, "missing the Windows target");

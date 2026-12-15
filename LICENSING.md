@@ -2,14 +2,16 @@
 
 Goop is MIT-licensed. Goop-authored Rust, React, Tauri, and shared source ships under MIT. Bundled third-party libraries, assets, and notices retain the licenses identified below.
 
+The installed app carries the GPL-2.0, GPL-3.0, AGPL-3.0 and Apache-2.0 license texts, yt-dlp's `licenses/yt-dlp-THIRD_PARTY_LICENSES.txt`, `licenses/ffmpeg-THIRD_PARTY_LICENSES.txt` with the license of every library in the macOS FFmpeg build, `licenses/gallery-dl-THIRD_PARTY_LICENSES.txt` with the license of every component frozen into the macOS gallery-dl build, and `licenses/SIDECAR-SOURCES.txt`, which names each sidecar's version, license and source, and gives the written offer for GPL and AGPL source. Every release also publishes `Goop_<version>_sidecar-sources.tar`, written by `scripts/collect-sidecar-sources.sh`: the complete source of each macOS sidecar as that release ships it, with the Homebrew recipes and Goop scripts that built it.
+
 Goop bundles several third-party binaries as **sidecars** — separate executables that goop spawns as child processes via `Command::spawn`. Sidecars carry their own licenses; their license terms cover their own binaries, not goop's source or goop's compiled binary. The licensing wall between goop and a sidecar is the `Command::spawn` boundary.
 
 ## Sidecars bundled today
 
 | Sidecar | License | Path |
 |---|---|---|
-| FFmpeg + ffprobe | LGPL-2.1+ | `src-tauri/bin/ffmpeg-<triple>[.exe]` |
-| yt-dlp | Unlicense | `src-tauri/bin/yt-dlp-<triple>[.exe]` |
+| FFmpeg + ffprobe | GPL-2.0-or-later (macOS: built from pinned source by `scripts/build-ffmpeg-macos.sh` with `--enable-gpl`, x264 and x265 linked statically) | `src-tauri/bin/ffmpeg-<triple>[.exe]` |
+| yt-dlp | GPL-3.0-or-later (yt-dlp's own code is Unlicense; the PyInstaller-bundled `yt-dlp_macos` executable Goop ships includes GPL-3.0-or-later code) | `src-tauri/bin/yt-dlp-<triple>[.exe]` |
 | gallery-dl | GPL-2.0 | `src-tauri/bin/gallery-dl-<triple>[.exe]` |
 | Ghostscript (Artifex) | AGPL-3.0 | `src-tauri/bin/gs-<triple>[.exe]` |
 | mutool (Artifex MuPDF) | AGPL-3.0 | `src-tauri/bin/mutool-<triple>[.exe]` |
@@ -85,13 +87,13 @@ Both checks run on every pull request, every push to main, and every tag build. 
 
 - The bundled `gs-<triple>[.exe]` binary and any Ghostscript-derived files (its `Resource/`, `lib/`, and `iccprofiles/` trees).
 - The bundled `mutool-<triple>[.exe]` binary and any MuPDF-derived files it ships with.
-- If a user redistributes goop's installer, they must also offer the corresponding Ghostscript / MuPDF source under AGPL-3.0 terms. This is satisfied today by linking to the Artifex source repositories from the GitHub Release page.
+- If a user redistributes goop's installer, they must also offer the corresponding Ghostscript / MuPDF source under AGPL-3.0 terms. Goop's own installer does this through `src-tauri/licenses/SIDECAR-SOURCES.txt`, which links the exact source releases and carries a three-year written offer, and every release publishes the source bundle `Goop_<version>_sidecar-sources.tar` beside the installer.
 
 ## If you are adding a new sidecar
 
 1. Check its license.
 2. If GPL / AGPL / LGPL family, confirm subprocess-only usage is allowed by that license. (It generally is for GPL / AGPL; LGPL allows dynamic linking too, but goop's pattern is uniformly subprocess.)
-3. Update this document with the new row.
+3. Update this document with the new row, and add the sidecar's version, license and source to `src-tauri/licenses/SIDECAR-SOURCES.txt` (bundling its license text if it is not there yet).
 4. If the new sidecar comes from the MuPDF family, add it to the `cargo tree | grep -i mupdf` check explicitly.
 5. Update the Sidecars section in Settings to surface the new binary's version.
 

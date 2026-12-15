@@ -5,7 +5,7 @@
 //! run them. AVI is the cautionary tale: the plan named `libxvid`, every
 //! unit test passed, and every real conversion died with
 //! `Unknown encoder 'libxvid'` because neither shipping sidecar build
-//! (osxexperts on macOS, gyan on Windows) is guaranteed to carry the
+//! (Goop's own on macOS, gyan's on Windows) is guaranteed to carry the
 //! external XviD library.
 //!
 //! `#[ignore]` so `cargo test --workspace` stays green without a bundled

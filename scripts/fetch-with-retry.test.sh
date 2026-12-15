@@ -216,7 +216,7 @@ else
   echo "  ok   a refused final install preserves the destination and cleans up"
 fi
 
-# 8. The sidecar build must not bypass verification, and the expected 12
+# 8. The sidecar build must not bypass verification, and the expected 10
 # external artifacts lock the coverage count. Adding or removing a download
 # requires this assertion to move with it.
 unverified_fetches="$({
@@ -227,11 +227,11 @@ if [ -n "$unverified_fetches" ]; then
   echo "  FAIL fetch-sidecars.sh contains unverified downloads:"
   echo "$unverified_fetches" | sed 's/^/       /'
   fail=1
-elif [ "$verified_count" != "12" ]; then
-  echo "  FAIL expected 12 verified sidecar artifacts, found $verified_count"
+elif [ "$verified_count" != "10" ]; then
+  echo "  FAIL expected 10 verified sidecar artifacts, found $verified_count"
   fail=1
 else
-  echo "  ok   all 12 sidecar artifacts are checksum-verified"
+  echo "  ok   all 10 sidecar artifacts are checksum-verified"
 fi
 
 # Linux is audit-only and needs externalBin paths to exist, but the Rust job
@@ -434,6 +434,54 @@ if (
 else
   echo "  FAIL pruning removed the wrong cache entries:"
   ls -A "$PRUNE_CACHE" | sed 's/^/       /'
+  fail=1
+fi
+# A child build verifies its own downloads; the digests its record lists
+# survive the parent's prune, and nothing else in the record is kept. The
+# FFmpeg record separates fields with "|", the Tesseract one with spaces.
+RECORD_CACHE="$WORK/record-cache"
+CHILD_SHA256="1111111111111111111111111111111111111111111111111111111111111111"
+SPACED_CHILD_SHA256="2222222222222222222222222222222222222222222222222222222222222222"
+mkdir -p "$RECORD_CACHE"
+printf 'child archive' > "$RECORD_CACHE/$CHILD_SHA256"
+printf 'child archive' > "$RECORD_CACHE/$SPACED_CHILD_SHA256"
+printf 'old pin' > "$RECORD_CACHE/$STALE_SHA256"
+printf '%s\n' "fixture|1.0|$CHILD_SHA256" "macos 15.0" "script $STALE_SHA256" "ffmpeg $STALE_SHA256" \
+  > "$WORK/BUILD-INFO"
+printf '%s\n' "tesseract 5.5.5 $SPACED_CHILD_SHA256" "macos 15.0" "leptonica 1.85.0" "script $STALE_SHA256" \
+  > "$WORK/SPACED-BUILD-INFO"
+if (
+  export GOOP_SIDECAR_CACHE="$RECORD_CACHE"
+  keep_downloads_recorded_in "$WORK/BUILD-INFO"
+  keep_downloads_recorded_in "$WORK/SPACED-BUILD-INFO"
+  keep_downloads_recorded_in "$WORK/no-such-record"
+  prune_download_cache
+) && [ -f "$RECORD_CACHE/$CHILD_SHA256" ] && [ -f "$RECORD_CACHE/$SPACED_CHILD_SHA256" ] \
+    && [ ! -e "$RECORD_CACHE/$STALE_SHA256" ]; then
+  echo "  ok   pruning keeps the archives a child build's record lists"
+else
+  echo "  FAIL pruning dropped a child build's archives or kept an unlisted entry:"
+  ls -A "$RECORD_CACHE" | sed 's/^/       /'
+  fail=1
+fi
+SIDECARS="$(cat fetch-sidecars.sh)"
+FFMPEG_BUILD_LINE="$(printf '%s\n' "$SIDECARS" | grep -n 'scripts/build-ffmpeg-macos.sh"$' | head -1 | cut -d: -f1 || true)"
+FFMPEG_KEEP_LINE="$(printf '%s\n' "$SIDECARS" | grep -n '^ *keep_downloads_recorded_in "[^"]*/\.ffmpeg-deps/BUILD-INFO"$' | cut -d: -f1 || true)"
+PRUNE_LINE="$(printf '%s\n' "$SIDECARS" | grep -n '^prune_download_cache$' | cut -d: -f1 || true)"
+if [ -n "$FFMPEG_BUILD_LINE" ] && [ -n "$FFMPEG_KEEP_LINE" ] && [ -n "$PRUNE_LINE" ] \
+    && [ "$FFMPEG_KEEP_LINE" -gt "$FFMPEG_BUILD_LINE" ] && [ "$PRUNE_LINE" -gt "$FFMPEG_KEEP_LINE" ]; then
+  echo "  ok   fetch-sidecars.sh keeps the FFmpeg source archives through the prune"
+else
+  echo "  FAIL fetch-sidecars.sh does not keep the FFmpeg build's archives before pruning"
+  fail=1
+fi
+TESS_BUILD_LINE="$(printf '%s\n' "$SIDECARS" | grep -n 'scripts/build-tesseract-macos.sh"$' | head -1 | cut -d: -f1 || true)"
+TESS_KEEP_LINE="$(printf '%s\n' "$SIDECARS" | grep -n '^ *keep_downloads_recorded_in "[^"]*/\.tesseract-deps/BUILD-INFO"$' | cut -d: -f1 || true)"
+if [ -n "$TESS_BUILD_LINE" ] && [ -n "$TESS_KEEP_LINE" ] && [ -n "$PRUNE_LINE" ] \
+    && [ "$TESS_KEEP_LINE" -gt "$TESS_BUILD_LINE" ] && [ "$PRUNE_LINE" -gt "$TESS_KEEP_LINE" ]; then
+  echo "  ok   fetch-sidecars.sh keeps the Tesseract source archive through the prune"
+else
+  echo "  FAIL fetch-sidecars.sh does not keep the Tesseract build's archive before pruning"
   fail=1
 fi
 if ( unset GOOP_SIDECAR_CACHE; prune_download_cache ); then
