@@ -101,7 +101,10 @@ function fixtureScript(entries = fixtureArchives) {
 
 // A scratch repo holding the build script, its helpers and the given
 // tauri.conf.json. `curl` logs and fails, so any download shows up in
-// `downloaded` and nothing reaches the network.
+// `downloaded` and nothing reaches the network. The build tools the script
+// looks for before it downloads are stand-ins too: fetch-sidecars.sh installs
+// the real ones right before a build, so the host may not have them, and the
+// failed download stops a rebuild before any of them would run.
 function populateRepo(root, config, entries) {
   for (const directory of ["scripts", "src-tauri", "stub"]) mkdirSync(join(root, directory));
   for (const name of ["fetch-with-retry.sh", "macos-deployment-target.mjs"]) {
@@ -110,6 +113,9 @@ function populateRepo(root, config, entries) {
   writeFileSync(join(root, "scripts", "build-ffmpeg-macos.sh"), fixtureScript(entries));
   writeFileSync(join(root, "src-tauri", "tauri.conf.json"), JSON.stringify(config));
   stubCommand(root, "curl", `echo "$*" >> '${join(root, "curl.log")}'\nexit 22`);
+  for (const tool of ["cmake", "meson", "ninja", "pkg-config"]) {
+    stubCommand(root, tool, `echo "stand-in ${tool} must not run" >&2\nexit 97`);
+  }
   const init = spawnSync("git", ["init", "-q"], { cwd: root, encoding: "utf8", env: envWithoutGit() });
   assert.equal(init.status, 0, init.stderr);
 }
