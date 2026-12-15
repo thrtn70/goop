@@ -1234,9 +1234,9 @@ test("static website offers only a macOS installer at or above the minimum safe 
   assert.doesNotMatch(siteHtml, /data-download-paused|temporarily paused/i);
   assert.match(siteHtml, /data-cta="mac"/);
   assert.doesNotMatch(siteHtml, /data-win-url|\.msi\b|\.exe\b|Download for Windows/);
-  // v0.3.11 is the first build with React Router 7.18.7;
+  // v0.3.12 is the first build that ships its bundled tools' licence texts and sources;
   // the site must never promote an older one as current.
-  assert.match(siteScript, /MIN_MAC_VERSION\s*=\s*\[\s*0\s*,\s*3\s*,\s*11\s*\]/);
+  assert.match(siteScript, /MIN_MAC_VERSION\s*=\s*\[\s*0\s*,\s*3\s*,\s*12\s*\]/);
   assert.doesNotMatch(siteScript, /\.msi\b|\.exe\b|data-win-url/);
   assert.match(siteScript, /makeLink\(notesURL, 'Release page'\)/);
 });
