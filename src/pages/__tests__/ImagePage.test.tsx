@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import ImagePage from "@/pages/ImagePage";
@@ -31,16 +31,71 @@ async function add(...paths: string[]) {
   fireEvent.click(screen.getByRole("button", { name: "Pick images…" }));
   for (const path of paths) await screen.findByRole("button", { name: `Remove ${path.slice(1)}` });
 }
-const chooseOperation = (name: string) => fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
+const operation = (name: string) => within(screen.getByRole("group", { name: "Image operation" })).getByRole("button", { name: new RegExp(`^${name}`) });
+const chooseOperation = (name: string) => fireEvent.click(operation(name));
 const pressed = (name: string) => screen.getByRole("button", { name }).getAttribute("aria-pressed");
 const width = () => (screen.getByLabelText(/Width/) as HTMLInputElement).value;
 const quality = () => (screen.getByRole("slider") as HTMLInputElement).value;
+const selectImage = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const operationPressed = (name: string) => operation(name).getAttribute("aria-pressed");
+
+it("keeps Crop chosen when a second image is added, and crops the newly added image", async () => {
+  const rendered = page();
+  await add("/a.jpg");
+  chooseOperation("Crop");
+  await add("/b.jpg");
+  expect(operationPressed("Crop")).toBe("true");
+  expect(pressed("b.jpg")).toBe("true");
+  expect(rendered.container.querySelector("img")?.getAttribute("src")).toBe("asset:///b.jpg");
+  expect(screen.getByText(/Applies to b\.jpg/)).toBeTruthy();
+});
+
+it("rotates only the selected image and keeps the other loaded", async () => {
+  page();
+  await add("/a.jpg", "/b.jpg");
+  expect(operationPressed("Rotate")).toBe("true");
+  selectImage("a.jpg");
+  fireEvent.click(screen.getByRole("button", { name: "Rotate image" }));
+  await waitFor(() => expect(mocks.image).toHaveBeenCalledTimes(1));
+  expect(mocks.image.mock.calls[0][0]).toMatchObject({ kind: "rotate", input: "/a.jpg" });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Remove a.jpg" })).toBeNull());
+  expect(screen.getByRole("button", { name: "Remove b.jpg" })).toBeTruthy();
+  expect(pressed("b.jpg")).toBe("true");
+});
+
+it("switching the selected image restores that image's own draft", async () => {
+  page();
+  await add("/a.jpg");
+  fireEvent.click(screen.getByRole("button", { name: "180°" }));
+  await add("/b.jpg");
+  expect(pressed("90° CW")).toBe("true");
+  selectImage("a.jpg");
+  expect(pressed("180°")).toBe("true");
+});
+
+it("Recompress acts on every loaded image only when chosen", async () => {
+  page();
+  await add("/a.jpg", "/b.jpg");
+  expect(screen.queryByRole("button", { name: "Recompress 2 images" })).toBeNull();
+  chooseOperation("Recompress");
+  expect(screen.getByRole("button", { name: "Recompress 2 images" })).toBeTruthy();
+  expect(screen.getByText(/Applies to all 2 images/)).toBeTruthy();
+});
+
+it("removing the selected image selects the last remaining one", async () => {
+  page();
+  await add("/a.jpg", "/b.jpg", "/c.jpg");
+  selectImage("b.jpg");
+  fireEvent.click(screen.getByRole("button", { name: "Remove b.jpg" }));
+  expect(pressed("c.jpg")).toBe("true");
+});
 
 it("keeps an unfinished Rotate draft when Recompress on the same image is accepted, clearing only Recompress", async () => {
   page();
   await add("/a.jpg");
   fireEvent.click(screen.getByRole("button", { name: "180°" }));
   await add("/b.jpg");
+  chooseOperation("Recompress");
   fireEvent.change(screen.getByRole("slider"), { target: { value: "40" } });
   mocks.open.mockResolvedValueOnce("/output");
   fireEvent.click(screen.getByRole("button", { name: "Recompress 2 images" }));
@@ -90,6 +145,7 @@ it("still clears every draft for an image the user removes", async () => {
 it("finishing Recompress on one image keeps the Recompress draft of a larger set that includes it", async () => {
   page();
   await add("/a.jpg", "/b.jpg");
+  chooseOperation("Recompress");
   fireEvent.change(screen.getByRole("slider"), { target: { value: "40" } });
   await add("/c.jpg");
   mocks.open.mockResolvedValueOnce("/output");
@@ -261,4 +317,102 @@ it("after a restart, finishing Rotate leaves no untouched form for the image but
     cleanup();
     vi.unstubAllGlobals();
   }
+});
+
+it("an Image draft saved before selection existed restores with its operation and the newest image selected", async () => {
+  const v2Key = "goop.workspace-drafts.v2";
+  const saved = {
+    [JSON.stringify(["image", "ImagePage.files"])]: { value: ["/a.jpg", "/b.jpg"] },
+    [JSON.stringify(["image", "ImagePage.op"])]: { value: "crop" },
+  };
+  const values = new Map([[v2Key, JSON.stringify({ version: 2, entries: saved })]]);
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  });
+  vi.resetModules();
+  try {
+    const { default: FreshImagePage } = await import("@/pages/ImagePage");
+    render(<MemoryRouter><FreshImagePage /></MemoryRouter>);
+    await screen.findByRole("button", { name: "Remove b.jpg" });
+    expect(operationPressed("Crop")).toBe("true");
+    expect(pressed("b.jpg")).toBe("true");
+    expect(pressed("a.jpg")).toBe("false");
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+function stubDrafts(entries: Record<string, { value: unknown }>) {
+  const v2Key = "goop.workspace-drafts.v2";
+  const values = new Map([[v2Key, JSON.stringify({ version: 2, entries })]]);
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  });
+  return () => (JSON.parse(values.get(v2Key) ?? "{}") as { entries: Record<string, { value: unknown }> }).entries;
+}
+
+it("visiting Image and choosing an image saves no selection, so older Goop versions still read the drafts", async () => {
+  const stored = stubDrafts({ [JSON.stringify(["convert", "PdfFlow.op"])]: { value: "split" } });
+  vi.resetModules();
+  try {
+    const { default: FreshImagePage } = await import("@/pages/ImagePage");
+    render(<MemoryRouter><FreshImagePage /></MemoryRouter>);
+    await add("/a.jpg", "/b.jpg");
+    selectImage("a.jpg");
+    expect(Object.keys(stored()).filter(key => key.includes("ImagePage.selected"))).toEqual([]);
+    expect(stored()[JSON.stringify(["convert", "PdfFlow.op"])]).toEqual({ value: "split" });
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("a full saved workspace still saves a changed Image operation", async () => {
+  const opKey = JSON.stringify(["image", "ImagePage.op"]);
+  const stored = stubDrafts({
+    [JSON.stringify(["image", "ImagePage.files"])]: { value: ["/a.jpg"] },
+    [opKey]: { value: "rotate" },
+    ...Object.fromEntries(Array.from({ length: 498 }, (_, i) => [JSON.stringify(["image", "source", `/draft-${i}.jpg`, "ImageRotateFlow.degrees"]), { value: "cw180" }])),
+  });
+  vi.resetModules();
+  try {
+    const drafts = await import("@/store/workspaceDrafts");
+    const { default: FreshImagePage } = await import("@/pages/ImagePage");
+    const persistence = renderHook(() => drafts.useDraftPersistence());
+    render(<MemoryRouter><FreshImagePage /></MemoryRouter>);
+    await screen.findByRole("button", { name: "Remove a.jpg" });
+    chooseOperation("Resize");
+    expect(stored()[opKey]).toEqual({ value: "resize" });
+    expect(persistence.result.current.kind).toBe("ok");
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("the chosen image stays chosen when Image is left and opened again", async () => {
+  const first = page();
+  await add("/a.jpg", "/b.jpg");
+  selectImage("a.jpg");
+  first.unmount();
+  page();
+  expect(pressed("a.jpg")).toBe("true");
+  expect(screen.getByText("Applies to a.jpg")).toBeTruthy();
+});
+
+it("images with the same name show their full paths in the list and the scope", async () => {
+  page();
+  mocks.open.mockResolvedValueOnce(["/photos/export.jpg", "/downloads/export.jpg"]);
+  fireEvent.click(screen.getByRole("button", { name: "Pick images…" }));
+  await screen.findByRole("button", { name: "/downloads/export.jpg" });
+  expect(screen.getByText("Applies to /downloads/export.jpg")).toBeTruthy();
+  selectImage("/photos/export.jpg");
+  expect(pressed("/photos/export.jpg")).toBe("true");
+  expect(screen.getByText("Applies to /photos/export.jpg")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove /photos/export.jpg" })).toBeTruthy();
 });

@@ -1,7 +1,7 @@
 import { forgetWorkspaceSource, retireWorkspaceCompletion, retireWorkspaceSource } from "@/store/workspaceDrafts";
 import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
-import { useCallback, useEffect } from "react";
+import { useCallback, useMemo } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import DropZone from "@/features/convert/DropZone";
 import ImageOperationPicker, {
@@ -16,6 +16,7 @@ import ImageAppIconFlow from "@/features/image/ImageAppIconFlow";
 import RecognizeChip from "@/features/recognize/RecognizeChip";
 import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
+import { chooseImage, forgetImageChoice, useImageSelection } from "@/store/imageSelection";
 
 // Extensions accepted by the Image Workshop ops (rotate/resize/crop/
 // watermark/recompress/appicon). Subset of ImagesToPdfFlow's filter —
@@ -46,9 +47,15 @@ function basename(p: string): string {
   return p.replace(/\\/g, "/").split("/").pop() ?? p;
 }
 
+function displayNames(files: readonly string[]): ReadonlyMap<string, string> {
+  const counts = new Map<string, number>();
+  for (const p of files) counts.set(basename(p), (counts.get(basename(p)) ?? 0) + 1);
+  return new Map(files.map(p => [p, (counts.get(basename(p)) ?? 0) > 1 ? p : basename(p)]));
+}
+
 /**
- * Image Workshop landing page. Owns the file list and the currently
- * selected operation; the per-op flow component (rotate, resize, etc.)
+ * Image Workshop landing page. Owns the file list, the selected image and the
+ * operation; the per-op flow component (rotate, resize, etc.)
  * owns the operation-specific form + Apply button. Mirrors the same
  * "page owns inputs, flow owns submit" split that `PdfFlow` uses, so
  * the two routes stay structurally similar.
@@ -61,26 +68,23 @@ function ImagePage() {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
   const [files, setFiles] = useWorkspaceDraftState<string[]>("ImagePage.files", []);
   const [op, setOp] = useWorkspaceDraftState<ImageOperationKind>("ImagePage.op", "rotate");
-  const multiFile = files.length > 1;
-
-  // Multi-file selections route to `recompress` automatically — it's
-  // the only `multiFileOk` op as of Phase 6. Single-file selections
-  // restore `rotate` as the default. The picker also reflects this
-  // by greying out the single-file ops when multiFile is true.
-  useEffect(() => {
-    if (multiFile && op !== "recompress") {
-      setOp("recompress");
-
-    }
-  }, [multiFile, op, setOp]);
+  const chosen = useImageSelection(state => state.path);
+  // With no choice this session, such as after a restart, the newest image stands in.
+  const selected = chosen !== null && files.includes(chosen) ? chosen : files[files.length - 1] ?? "";
+  const names = useMemo(() => displayNames(files), [files]);
 
   const addPaths = useCallback((paths: string[]) => {
     const fresh = paths.filter(isImage);
     if (fresh.length === 0) return;
+    let added = false;
+    // The draft setter runs this against the current list, even from a drop listener bound at mount.
     setFiles((prev) => {
       const existing = new Set(prev);
-      return [...prev, ...fresh.filter((p) => !existing.has(p))];
+      const next = [...prev, ...fresh.filter((p) => !existing.has(p))];
+      added = next.length > prev.length;
+      return next;
     });
+    if (added) chooseImage(null);
   }, [setFiles]);
 
   const handleBrowse = useCallback(async () => {
@@ -105,12 +109,16 @@ function ImagePage() {
   const handleRemove = useCallback((path: string) => {
     forgetWorkspaceSource("image", path);
     setFiles((prev) => prev.filter((f) => f !== path));
+    forgetImageChoice([path]);
   }, [setFiles]);
 
-  const handleDone = useCallback(() => {
-    files.forEach(path => retireWorkspaceSource("image", path));
-    setFiles(current => current.filter(path => !files.includes(path)));
-  }, [files, setFiles]);
+  const handleDone = useCallback((finished: readonly string[]) => {
+    finished.forEach(path => retireWorkspaceSource("image", path));
+    setFiles(current => current.filter(path => !finished.includes(path)));
+    forgetImageChoice(finished);
+  }, [setFiles]);
+  const finishSelected = useCallback(() => { if (selected) handleDone([selected]); }, [handleDone, selected]);
+  const finishAll = useCallback(() => handleDone(files), [handleDone, files]);
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4 p-6">
@@ -148,7 +156,7 @@ function ImagePage() {
             <span className="text-xs text-fg-muted">
               {files.length} image{files.length !== 1 ? "s" : ""}
             </span>
-            {files.length === 1 && <RecognizeChip path={files[0]} />}
+            {selected && <RecognizeChip path={selected} />}
           </div>
           <ul className="flex flex-col gap-1 text-sm text-fg-secondary">
             {files.map((p) => (
@@ -156,13 +164,19 @@ function ImagePage() {
                 key={p}
                 className="flex items-center gap-2 rounded-md border border-subtle bg-surface-1 px-3 py-2"
               >
-                <span className="flex-1 truncate text-fg" title={p}>
-                  {basename(p)}
-                </span>
+                <button
+                  type="button"
+                  aria-pressed={p === selected}
+                  onClick={() => chooseImage(p)}
+                  title={p}
+                  className={`flex-1 truncate rounded text-left ${p === selected ? "font-medium text-accent" : "text-fg hover:text-accent"}`}
+                >
+                  {names.get(p)}
+                </button>
                 <button
                   type="button"
                   onClick={() => handleRemove(p)}
-                  aria-label={`Remove ${basename(p)}`}
+                  aria-label={`Remove ${names.get(p)}`}
                   className="btn-press rounded p-1 text-xs text-fg-muted hover:bg-surface-3 hover:text-error"
                 >
                   Remove
@@ -174,27 +188,20 @@ function ImagePage() {
           <ImageOperationPicker
             selected={op}
             onSelect={next => { if (next !== op) retireWorkspaceCompletion("image"); setOp(next); }}
-            multiFile={multiFile}
+            count={files.length}
           />
 
-          {files.length === 1 && op === "rotate" && (
-            <ImageRotateFlow file={files[0]} onDone={handleDone} />
-          )}
-          {files.length === 1 && op === "resize" && (
-            <ImageResizeFlow file={files[0]} onDone={handleDone} />
-          )}
-          {files.length === 1 && op === "crop" && (
-            <ImageCropFlow file={files[0]} onDone={handleDone} />
-          )}
-          {files.length === 1 && op === "watermark" && (
-            <ImageWatermarkFlow file={files[0]} onDone={handleDone} />
-          )}
-          {op === "recompress" && files.length > 0 && (
-            <ImageRecompressFlow files={files} onDone={handleDone} />
-          )}
-          {files.length === 1 && op === "app_icon" && (
-            <ImageAppIconFlow file={files[0]} onDone={handleDone} />
-          )}
+          <p className="text-xs text-fg-muted">
+            {op === "recompress"
+              ? `Applies to all ${files.length} image${files.length !== 1 ? "s" : ""}`
+              : `Applies to ${names.get(selected) ?? basename(selected)}`}
+          </p>
+          {op === "rotate" && <ImageRotateFlow key={selected} file={selected} onDone={finishSelected} />}
+          {op === "resize" && <ImageResizeFlow key={selected} file={selected} onDone={finishSelected} />}
+          {op === "crop" && <ImageCropFlow key={selected} file={selected} onDone={finishSelected} />}
+          {op === "watermark" && <ImageWatermarkFlow key={selected} file={selected} onDone={finishSelected} />}
+          {op === "recompress" && <ImageRecompressFlow files={files} onDone={finishAll} />}
+          {op === "app_icon" && <ImageAppIconFlow key={selected} file={selected} onDone={finishSelected} />}
         </>
       )}
     </div>

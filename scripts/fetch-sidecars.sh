@@ -109,9 +109,11 @@ MACOS_TESSERACT_VERSION="5.5.5"
 
 case "$TARGET" in
   x86_64-pc-windows-msvc)
-    # ffmpeg — Gyan essentials (LGPL)
+    # ffmpeg — Gyan essentials (LGPL). gyan.dev keeps only current builds,
+    # so 8.1.2 stopped resolving there after 9.1 shipped; it comes from a
+    # fixed archive snapshot of the same URL and the digest is unchanged.
     fetch_verified \
-      "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-8.1.2-essentials_build.zip" \
+      "https://web.archive.org/web/20261112084538id_/https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-8.1.2-essentials_build.zip" \
       "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec" \
       /tmp/ffmpeg.zip
     # 7z isn't on Git Bash's PATH by default, and windows-latest no longer
