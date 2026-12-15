@@ -1,9 +1,8 @@
 /**
  * Operation picker for the Image Workshop route. Mirrors the layout +
  * `aria-pressed` interaction model used by `PdfOperationPicker` so the
- * two surfaces feel like siblings. Multi-file ops mark `multiFileOk`;
- * the consuming page disables single-file ops when more than one image
- * is loaded.
+ * two surfaces feel like siblings. Every operation stays available:
+ * Recompress acts on all loaded images, the others on the selected one.
  */
 
 export type ImageOperationKind =
@@ -17,15 +16,16 @@ export type ImageOperationKind =
 interface ImageOperationPickerProps {
   selected: ImageOperationKind;
   onSelect: (kind: ImageOperationKind) => void;
-  /** True when the user has more than one image loaded. */
-  multiFile: boolean;
+  /** How many images are loaded. */
+  count: number;
 }
 
 interface Option {
   kind: ImageOperationKind;
   label: string;
   hint: string;
-  multiFileOk: boolean;
+  /** Acts on every loaded image rather than the selected one. */
+  allImages?: boolean;
   /** Phases 5-7 ops are listed in the picker but disabled with a "coming
    *  soon" tag until their phase lands. Keeps the surface stable across
    *  the release window without lying about availability. */
@@ -37,49 +37,44 @@ const OPTIONS: Option[] = [
     kind: "rotate",
     label: "Rotate",
     hint: "Spin 90°, 180°, or 270° clockwise",
-    multiFileOk: false,
   },
   {
     kind: "resize",
     label: "Resize",
     hint: "Change pixel dimensions or scale by %",
-    multiFileOk: false,
   },
   {
     kind: "crop",
     label: "Crop",
     hint: "Trim to a rectangle with aspect-ratio presets",
-    multiFileOk: false,
   },
   {
     kind: "watermark",
     label: "Watermark",
     hint: "Overlay text in a corner of the image",
-    multiFileOk: false,
   },
   {
     kind: "recompress",
     label: "Recompress",
-    hint: "Re-encode several images at the same quality",
-    multiFileOk: true,
+    hint: "Re-encode every loaded image at the same quality",
+    allImages: true,
   },
   {
     kind: "app_icon",
     label: "App icon",
     hint: ".icns / .ico / favicon PNG set from one source image",
-    multiFileOk: false,
   },
 ];
 
 export default function ImageOperationPicker({
   selected,
   onSelect,
-  multiFile,
+  count,
 }: ImageOperationPickerProps) {
   return (
     <div role="group" aria-label="Image operation" className="flex flex-col gap-2">
       {OPTIONS.map((opt) => {
-        const disabled = (multiFile && !opt.multiFileOk) || opt.comingSoon;
+        const disabled = opt.comingSoon;
         const active = selected === opt.kind;
         return (
           <button
@@ -120,8 +115,8 @@ export default function ImageOperationPicker({
               </span>
               <span className="block text-xs text-fg-muted">
                 {opt.hint}
-                {!opt.comingSoon && multiFile && !opt.multiFileOk && (
-                  <> (drop a single image to enable)</>
+                {!opt.comingSoon && count > 1 && !opt.allImages && (
+                  <> (selected image)</>
                 )}
               </span>
             </span>

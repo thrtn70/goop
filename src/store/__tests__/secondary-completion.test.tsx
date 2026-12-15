@@ -86,6 +86,7 @@ for (const tool of ["convert", "compress"] as const) it(`${tool} PDF completion 
 it("recompress completion cannot remove a same-path replacement after remove/re-add", async () => {
  const request = deferred(); mocks.image.mockReturnValue(request.promise); mocks.open.mockResolvedValue(["/a.png", "/b.png"]);
  render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Pick images…"}));
+ fireEvent.click(await screen.findByRole("button", {name: /^Recompress/}));
  await screen.findByRole("button", {name: "Recompress 2 images"});
  mocks.open.mockResolvedValue("/output"); fireEvent.click(screen.getByRole("button", {name: "Recompress 2 images"}));
  await waitFor(() => expect(mocks.image).toHaveBeenCalledTimes(1));
@@ -101,6 +102,7 @@ it("recompress stays busy after route remount and releases after failed enqueue"
  mocks.image.mockReturnValue(new Promise((_, reject) => {fail = reject;}));
  mocks.open.mockResolvedValue(["/a.png", "/b.png"]);
  const first = render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Pick images…"}));
+ fireEvent.click(await screen.findByRole("button", {name: /^Recompress/}));
  await screen.findByRole("button", {name: "Recompress 2 images"});
  mocks.open.mockResolvedValue("/output"); fireEvent.click(screen.getByRole("button", {name: "Recompress 2 images"}));
  await waitFor(() => expect(mocks.image).toHaveBeenCalledTimes(1));
