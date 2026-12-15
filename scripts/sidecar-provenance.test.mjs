@@ -92,3 +92,13 @@ test("the Windows fetch unpacks ffmpeg with the runner's 7-Zip, not unzip", () =
     "7-Zip must be located before ffmpeg is unpacked",
   );
 });
+
+test("the Windows ffmpeg comes from a fixed archive snapshot, not the rolling gyan.dev folder", () => {
+  // gyan.dev keeps only current builds under /packages, so a pinned old
+  // version there starts returning 404 once a newer release ships.
+  assert.doesNotMatch(script, /fetch_verified \\?\s*"https:\/\/www\.gyan\.dev\/ffmpeg\/builds\/packages\//);
+  assert.match(
+    script,
+    /^ {6}"https:\/\/web\.archive\.org\/web\/20261112084538id_\/https:\/\/www\.gyan\.dev\/ffmpeg\/builds\/packages\/ffmpeg-8\.1\.2-essentials_build\.zip" \\\n {6}"db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec" \\$/m,
+  );
+});
