@@ -67,3 +67,14 @@ it("names picked files it can't read", async () => {
   await waitFor(() => expect(note().textContent).toContain("notes.txt"));
   expect(listed()).toEqual(["Remove song.mp3"]);
 });
+
+it("opens the skipped names past the tenth and clears them with the list", async () => {
+  await page();
+  drop("/song.mp3", ...Array.from({ length: 12 }, (_, i) => `/note${i}.txt`));
+  const more = screen.getByText("2 more skipped files");
+  fireEvent.click(more);
+  expect(more.closest("details")?.open).toBe(true);
+  expect(Array.from(more.closest("details")?.querySelectorAll("li") ?? [], item => item.textContent)).toEqual(["note10.txt", "note11.txt"]);
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(screen.queryByText("2 more skipped files")).toBeNull();
+});

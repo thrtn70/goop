@@ -27,27 +27,42 @@ export function skippedNote(names: readonly string[], reader: string): DropNoteC
   return { title: `Skipped ${names.length} ${names.length === 1 ? "file" : "files"} ${reader} can't read`, names };
 }
 
-function DropNote({ note }: { note: DropNoteEntry | null }) {
+function NameList({ names }: { names: readonly string[] }) {
+  return names.map((name, i) => (
+    <li key={`${i}:${name}`} className="break-all">{name}</li>
+  ));
+}
+
+function DropNote({ note, expandable = false }: { note: DropNoteEntry | null; expandable?: boolean }) {
+  const rest = note?.names.slice(MAX_LISTED_NAMES) ?? [];
   return (
-    // Always mounted so VoiceOver hears each new note.
-    <div role="status" aria-label="Dropped files" className="text-xs text-fg-secondary">
-      {note && (
-        <div key={note.seq} className="mt-1 flex flex-col gap-1">
-          <p className="font-medium text-fg">{note.title}</p>
-          {note.detail && <p>{note.detail}</p>}
-          {note.names.length > 0 && (
-            <ul className="flex flex-col gap-0.5">
-              {note.names.slice(0, MAX_LISTED_NAMES).map((name, i) => (
-                <li key={`${i}:${name}`} className="break-all">{name}</li>
-              ))}
-              {note.names.length > MAX_LISTED_NAMES && (
-                <li>and {note.names.length - MAX_LISTED_NAMES} more</li>
-              )}
-            </ul>
-          )}
-        </div>
+    <>
+      {/* Always mounted so VoiceOver hears each new note. */}
+      <div role="status" aria-label="Dropped files" className="text-xs text-fg-secondary">
+        {note && (
+          <div key={note.seq} className="mt-1 flex flex-col gap-1">
+            <p className="font-medium text-fg">{note.title}</p>
+            {note.detail && <p>{note.detail}</p>}
+            {note.names.length > 0 && (
+              <ul className="flex flex-col gap-0.5">
+                <NameList names={note.names.slice(0, MAX_LISTED_NAMES)} />
+                {rest.length > 0 && !expandable && <li>and {rest.length} more</li>}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+      {note && expandable && rest.length > 0 && (
+        <details key={note.seq} className="text-xs text-fg-secondary">
+          <summary className="cursor-pointer text-fg-muted hover:text-fg">
+            {`${rest.length} more skipped ${rest.length === 1 ? "file" : "files"}`}
+          </summary>
+          <ul className="mt-1 flex flex-col gap-0.5">
+            <NameList names={rest} />
+          </ul>
+        </details>
       )}
-    </div>
+    </>
   );
 }
 

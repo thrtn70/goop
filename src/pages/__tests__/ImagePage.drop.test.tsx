@@ -93,10 +93,35 @@ it("announces the same skipped drop again", async () => {
   expect(note().textContent).toContain("b.txt");
 });
 
-it("lists ten skipped names and counts the rest", async () => {
+it("lists ten skipped names and opens the rest on request", async () => {
   await page();
-  drop(...Array.from({ length: 12 }, (_, i) => `/note${i}.txt`));
-  expect(within(note()).getByText("note9.txt")).toBeTruthy();
-  expect(within(note()).queryByText("note10.txt")).toBeNull();
-  expect(within(note()).getByText("and 2 more")).toBeTruthy();
+  const names = Array.from({ length: 12 }, (_, i) => `note${i}.txt`);
+  drop(...names.map(name => `/${name}`));
+  expect(note().textContent).toContain("Skipped 12 files");
+  expect(within(note()).getAllByRole("listitem").map(item => item.textContent)).toEqual(names.slice(0, 10));
+  const more = screen.getByText("2 more skipped files");
+  const rest = more.closest("details");
+  expect(more.tagName).toBe("SUMMARY");
+  expect(rest?.open).toBe(false);
+  fireEvent.click(more);
+  expect(rest?.open).toBe(true);
+  expect(Array.from(rest?.querySelectorAll("li") ?? [], item => item.textContent)).toEqual(["note10.txt", "note11.txt"]);
+});
+
+it("closes the opened names on the next drop and drops them with the note", async () => {
+  await page();
+  const many = Array.from({ length: 11 }, (_, i) => `/note${i}.txt`);
+  drop(...many);
+  fireEvent.click(screen.getByText("1 more skipped file"));
+  drop(...many);
+  expect(screen.getByText("1 more skipped file").closest("details")?.open).toBe(false);
+  drop("/a.png");
+  expect(screen.queryByText("1 more skipped file")).toBeNull();
+});
+
+it("offers nothing to open for ten skipped names", async () => {
+  await page();
+  drop(...Array.from({ length: 10 }, (_, i) => `/note${i}.txt`));
+  expect(within(note()).getAllByRole("listitem")).toHaveLength(10);
+  expect(screen.queryByText(/more skipped/)).toBeNull();
 });

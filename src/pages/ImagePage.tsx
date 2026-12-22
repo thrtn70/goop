@@ -154,7 +154,7 @@ function ImagePage() {
         </div>
       </DropZone>
 
-      <DropNote note={dropNote} />
+      <DropNote note={dropNote} expandable />
 
       {files.length > 0 && (
         <>
