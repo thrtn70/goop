@@ -996,6 +996,10 @@ mod tests {
     use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
+    /// Port 1 on loopback: reserved, and nothing is listening. A released
+    /// ephemeral port could be reused by a parallel test's server.
+    const NOTHING_LISTENS: &str = "http://127.0.0.1:1";
+
     fn ok_body(data: serde_json::Value) -> serde_json::Value {
         serde_json::json!({ "success": true, "error": null, "detail": "ok", "data": data })
     }
@@ -1573,11 +1577,7 @@ mod tests {
     async fn transport_errors_never_contain_the_api_key() {
         // requestdl carries the key as a query param, and reqwest's error
         // Display echoes the failing URL — the client must scrub it.
-        let port = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap().port()
-        };
-        let client = TorBoxClient::new(format!("http://127.0.0.1:{port}"), "sekret-key-123");
+        let client = TorBoxClient::new(NOTHING_LISTENS, "sekret-key-123");
         let err = client
             .request_link(DebridKind::Torrent, "42", "0")
             .await
@@ -1711,13 +1711,7 @@ mod tests {
 
     #[tokio::test]
     async fn connection_refused_is_transient() {
-        // Bind-then-drop a plain listener to get a port nothing serves.
-        let port = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap().port()
-        };
-
-        let client = TorBoxClient::new(format!("http://127.0.0.1:{port}"), "k");
+        let client = TorBoxClient::new(NOTHING_LISTENS, "k");
         let err = client
             .check_ready(DebridKind::Torrent, "1")
             .await
