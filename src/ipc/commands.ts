@@ -303,6 +303,10 @@ export const api = {
       invoke<MetadataView[]>("metadata_read", { paths }),
     // Enqueue a batch metadata write as a single JobKind::Metadata job.
     run: (op: MetadataOperation) => invoke<JobId>("metadata_run", { op }),
+    // Whether each candidate path is the same file on disk as any target,
+    // in candidate order. Validated by features/metadata/fileIdentity.ts.
+    sameFiles: (targets: string[], candidates: string[]) =>
+      invoke<unknown>("metadata_same_files", { targets, candidates }),
   },
   history: {
     list: (filter: HistoryFilter) => invoke<Job[]>("history_list", { filter }),
@@ -394,12 +398,16 @@ export function pdfExtractText(input: string, outputPath: string): PdfOperation 
   return { kind: "extract_text", input, output_path: outputPath };
 }
 
-/** Build a batch metadata write op from per-file items. */
+/**
+ * Build a batch metadata write op from per-file items. It goes as a checked
+ * write, which an older Goop's backend refuses instead of writing without the
+ * stored-text check.
+ */
 export function metadataWrite(
   items: MetadataWriteItem[],
   backup: boolean,
 ): MetadataOperation {
-  return { kind: "write", items, backup };
+  return { kind: "checked_write", items, backup };
 }
 
 export function pdfExtractImages(

@@ -15,6 +15,14 @@ use lofty::prelude::{Accessor, ItemKey, TagExt};
 use lofty::tag::{Tag, TagType};
 use std::path::Path;
 
+/// The raw group listing every text item of the file's primary tag.
+pub const TAGS_GROUP: &str = "Tags";
+
+/// A tag key's name in the raw listing, as the writer's check also names it.
+pub(crate) fn key_name(key: &ItemKey) -> String {
+    format!("{key:?}")
+}
+
 /// Read tags, cover art, and a raw key/value dump from an audio file.
 pub fn read_audio(
     path: &Path,
@@ -69,8 +77,8 @@ pub fn read_audio(
             for item in tag.items() {
                 if let Some(text) = item.value().text() {
                     raw.push(RawTag {
-                        group: "Tags".into(),
-                        tag: format!("{:?}", item.key()),
+                        group: TAGS_GROUP.into(),
+                        tag: key_name(&item.key()),
                         value: text.to_string(),
                     });
                 }

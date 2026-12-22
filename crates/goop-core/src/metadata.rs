@@ -11,6 +11,7 @@
 //! `goop-core`/`goop-tauri` — mirroring how `PdfMetadata`/`ImageOperation`
 //! are defined here and consumed by `goop-pdf`/`goop-converter`.
 
+use crate::GoopError;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use ts_rs::TS;
@@ -139,6 +140,17 @@ pub struct MetadataView {
     pub raw: Vec<RawTag>,
 }
 
+/// What the editor read from a file before the edit: the tags it showed and
+/// every text item stored in the file's primary tag (the view's `raw` entries
+/// in the `Tags` group, in file order). A write replaces every stored value of
+/// the keys it sets, so the writer compares both before writing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../shared/types/")]
+pub struct ExpectedTags {
+    pub shown: AudioTags,
+    pub stored: Vec<RawTag>,
+}
+
 /// One file's write request inside a batch. `audio` carries the field-level
 /// changes (None=untouched); `cover_art` the picture op.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -147,20 +159,54 @@ pub struct MetadataWriteItem {
     pub path: String,
     pub audio: AudioTags,
     pub cover_art: CoverArtOp,
+    /// What the editor read before `audio` was edited. The writer refuses the
+    /// whole save when the file no longer holds it for a field `audio` writes,
+    /// so an edit made from an older read never replaces a newer tag. None in
+    /// `write` payloads queued before the check existed; those are written as
+    /// before.
+    #[serde(default)]
+    pub expected: Option<ExpectedTags>,
 }
 
-/// Queue payload for a metadata write. A batch "Apply" enqueues a single
-/// `Write` job carrying every selected file; the worker writes each in turn
-/// and emits N/total progress. Tagged like `PdfOperation`/`ImageOperation`
-/// so adding future ops (e.g. image EXIF write) stays additive.
+/// Queue payload for a metadata write. A batch "Apply" enqueues a single job
+/// carrying every selected file; the worker writes each in turn and emits
+/// N/total progress. Tagged like `PdfOperation`/`ImageOperation` so adding
+/// future ops (e.g. image EXIF write) stays additive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../shared/types/")]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MetadataOperation {
+    /// A save queued without a read to check against, as Goop 0.3.12 queues
+    /// it. Kept so those jobs still run here.
     Write {
         items: Vec<MetadataWriteItem>,
         backup: bool,
     },
+    /// A save whose every item carries `expected`. Its own kind, so a Goop
+    /// that can't check the read refuses the job instead of writing it.
+    CheckedWrite {
+        items: Vec<MetadataWriteItem>,
+        backup: bool,
+    },
+}
+
+impl MetadataOperation {
+    /// The items and backup choice of either kind, refusing a checked save
+    /// with an item that lacks the read it was edited from.
+    pub fn into_batch(self) -> Result<(Vec<MetadataWriteItem>, bool), GoopError> {
+        match self {
+            Self::Write { items, backup } => Ok((items, backup)),
+            Self::CheckedWrite { items, backup } => {
+                if items.iter().any(|item| item.expected.is_none()) {
+                    return Err(GoopError::Queue(
+                        "bad metadata payload: a checked save is missing the tags it was edited from"
+                            .into(),
+                    ));
+                }
+                Ok((items, backup))
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -238,6 +284,7 @@ mod tests {
                 cover_art: CoverArtOp::Replace {
                     source_path: "/cover.jpg".into(),
                 },
+                expected: None,
             }],
             backup: true,
         };
@@ -251,9 +298,150 @@ mod tests {
             v["items"][0]["cover_art"]["source_path"],
             json!("/cover.jpg")
         );
+        assert_eq!(v["items"][0]["expected"], json!(null));
         assert_eq!(v["backup"], json!(true));
         let back: MetadataOperation = serde_json::from_value(v).unwrap();
         assert_eq!(back, op);
+    }
+
+    #[test]
+    fn write_item_queued_before_the_check_reads_without_expected() {
+        let v = json!({
+            "kind": "write",
+            "items": [{ "path": "/a.mp3", "audio": { "title": "T" }, "cover_art": { "kind": "keep" } }],
+            "backup": false,
+        });
+        let op: MetadataOperation = serde_json::from_value(v).unwrap();
+        let (items, backup) = op.into_batch().unwrap();
+        assert!(!backup);
+        assert_eq!(items[0].expected, None);
+        assert_eq!(items[0].audio.title.as_deref(), Some("T"));
+    }
+
+    fn checked_item() -> MetadataWriteItem {
+        MetadataWriteItem {
+            path: "/a.flac".into(),
+            audio: AudioTags {
+                year: Some("2025".into()),
+                ..Default::default()
+            },
+            cover_art: CoverArtOp::Keep,
+            expected: Some(ExpectedTags {
+                shown: AudioTags {
+                    year: Some("2024".into()),
+                    ..Default::default()
+                },
+                stored: vec![RawTag {
+                    group: "Tags".into(),
+                    tag: "RecordingDate".into(),
+                    value: "2024-12-31".into(),
+                }],
+            }),
+        }
+    }
+
+    fn unchecked_item() -> MetadataWriteItem {
+        MetadataWriteItem {
+            expected: None,
+            ..checked_item()
+        }
+    }
+
+    #[test]
+    fn checked_write_is_its_own_kind_and_carries_the_stored_values() {
+        let op = MetadataOperation::CheckedWrite {
+            items: vec![checked_item()],
+            backup: true,
+        };
+        let v = serde_json::to_value(&op).unwrap();
+        assert_eq!(v["kind"], json!("checked_write"));
+        assert_eq!(v["items"][0]["expected"]["shown"]["year"], json!("2024"));
+        assert_eq!(
+            v["items"][0]["expected"]["stored"][0],
+            json!({ "group": "Tags", "tag": "RecordingDate", "value": "2024-12-31" })
+        );
+        let back: MetadataOperation = serde_json::from_value(v).unwrap();
+        assert_eq!(back, op);
+    }
+
+    /// The payload type of the released 0.3.12 (`f95e1ce`): one variant, and
+    /// items without `expected`.
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    #[allow(dead_code)]
+    enum ReleasedOperation {
+        Write {
+            items: Vec<ReleasedItem>,
+            backup: bool,
+        },
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    struct ReleasedItem {
+        path: String,
+        audio: AudioTags,
+        cover_art: CoverArtOp,
+    }
+
+    #[test]
+    fn the_released_decoder_refuses_a_checked_save_and_reads_a_legacy_one() {
+        let checked = serde_json::to_value(MetadataOperation::CheckedWrite {
+            items: vec![checked_item()],
+            backup: false,
+        })
+        .unwrap();
+        let refused = serde_json::from_value::<ReleasedOperation>(checked).unwrap_err();
+        assert!(refused.to_string().contains("checked_write"), "{refused}");
+        let legacy = serde_json::to_value(MetadataOperation::Write {
+            items: vec![unchecked_item()],
+            backup: false,
+        })
+        .unwrap();
+        serde_json::from_value::<ReleasedOperation>(legacy).unwrap();
+    }
+
+    #[test]
+    fn into_batch_reads_both_kinds() {
+        let legacy = MetadataOperation::Write {
+            items: vec![unchecked_item()],
+            backup: true,
+        };
+        assert_eq!(legacy.into_batch().unwrap(), (vec![unchecked_item()], true));
+        let checked = MetadataOperation::CheckedWrite {
+            items: vec![checked_item()],
+            backup: false,
+        };
+        assert_eq!(checked.into_batch().unwrap(), (vec![checked_item()], false));
+    }
+
+    #[test]
+    fn a_checked_save_with_an_item_missing_its_read_is_a_bad_payload() {
+        let op = MetadataOperation::CheckedWrite {
+            items: vec![checked_item(), unchecked_item()],
+            backup: false,
+        };
+        match op.into_batch() {
+            Err(GoopError::Queue(message)) => {
+                assert!(message.starts_with("bad metadata payload"), "{message}")
+            }
+            other => panic!("expected a bad payload, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_save_queued_with_the_round_13_expected_shape_does_not_decode() {
+        let v = json!({
+            "kind": "write",
+            "items": [{
+                "path": "/a.mp3",
+                "audio": { "title": "T" },
+                "cover_art": { "kind": "keep" },
+                "expected": { "title": "Shown" },
+            }],
+            "backup": false,
+        });
+        assert!(serde_json::from_value::<MetadataOperation>(v).is_err());
     }
 
     #[test]

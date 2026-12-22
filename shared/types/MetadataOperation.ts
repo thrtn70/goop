@@ -2,9 +2,9 @@
 import type { MetadataWriteItem } from "./MetadataWriteItem";
 
 /**
- * Queue payload for a metadata write. A batch "Apply" enqueues a single
- * `Write` job carrying every selected file; the worker writes each in turn
- * and emits N/total progress. Tagged like `PdfOperation`/`ImageOperation`
- * so adding future ops (e.g. image EXIF write) stays additive.
+ * Queue payload for a metadata write. A batch "Apply" enqueues a single job
+ * carrying every selected file; the worker writes each in turn and emits
+ * N/total progress. Tagged like `PdfOperation`/`ImageOperation` so adding
+ * future ops (e.g. image EXIF write) stays additive.
  */
-export type MetadataOperation = { "kind": "write", items: Array<MetadataWriteItem>, backup: boolean, };
+export type MetadataOperation = { "kind": "write", items: Array<MetadataWriteItem>, backup: boolean, } | { "kind": "checked_write", items: Array<MetadataWriteItem>, backup: boolean, };

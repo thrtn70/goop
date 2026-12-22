@@ -3,6 +3,8 @@ import { validateAudioOptions } from "@/features/convert/audioOptions";
 import { validateImageAlphaPolicy } from "@/features/convert/imageAlphaPolicy";
 import { parsePresetBundle, PRESET_BUNDLE_VERSION } from "@/features/presets/io";
 import { validBatchStamp } from "@/features/workspace/batchStamp";
+import { AUDIO_TAG_KEYS, storableTagEdits, validTagEdits } from "@/features/metadata/tagEdits";
+import { storableSetAside, validSetAside } from "@/features/metadata/setAside";
 import {
   getResponsivenessRecorder,
   type CausalOwner,
@@ -10,9 +12,12 @@ import {
 } from "@/performance/responsiveness";
 import type { RotationDegrees, TrackConvertOptions, TrackDispositionFacts, TrackIdentity, TrackInventory, TrackPresetPolicy, TrackSourceBinding, TrackStreamPolicy, TrackTextFact } from "@/types";
 import { consumeNextDraftWriteFailure } from "@/performance/responsivenessBootstrap";
-import { DRAFT_STORAGE_KEY, LEGACY_DRAFT_STORAGE_KEY } from "./draftStorageKeys";
+import { isDraftHash, pairStatus, type DraftPair } from "./draftPair";
+import { DRAFT_STORAGE_KEY, LEGACY_DRAFT_STORAGE_KEY, TAG_EDIT_STORAGE_KEY } from "./draftStorageKeys";
+import { editPathAllowed, legacyTagSaveOwed, legacyTagValues, mayHoldLegacyTagDrafts, reconcileTagDrafts, type LegacyAbsorbed } from "./legacyTagDrafts";
+import { planTagSave, tagSaveEnvelope, TAG_EDIT_VERSION, type PlannedTagSave } from "./tagSaveText";
 
-export { DRAFT_BACKUP_KEY, DRAFT_STORAGE_KEY, LEGACY_DRAFT_STORAGE_KEY } from "./draftStorageKeys";
+export { DRAFT_BACKUP_KEY, DRAFT_STORAGE_KEY, LEGACY_DRAFT_STORAGE_KEY, TAG_EDIT_STORAGE_KEY } from "./draftStorageKeys";
 
 export type DraftEntries = Record<string, { value: unknown }>;
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
@@ -177,14 +182,17 @@ function validateTrackPolicy(value: unknown): TrackPresetPolicy | null {
   return { kind: "video", audio: stream(value.audio), subtitles: stream(value.subtitles) };
 }
 
-function bounded(value: unknown, depth = 0): boolean {
+/** Most items in a list or keys in a record of a shared draft; Goop 0.3.12 refuses more. */
+const SHARED_ITEM_LIMIT = 1000;
+
+function bounded(value: unknown, itemLimit: number, depth = 0): boolean {
   if (depth > 16) return false;
   if (value == null || typeof value === "boolean") return true;
   if (typeof value === "number") return Number.isFinite(value);
   if (typeof value === "string") return value.length <= 65536;
-  if (Array.isArray(value)) return value.length <= 1000 && value.every(item => bounded(item, depth + 1));
+  if (Array.isArray(value)) return value.length <= itemLimit && value.every(item => bounded(item, itemLimit, depth + 1));
   if (!object(value)) return false;
-  return Object.keys(value).length <= 1000 && Object.entries(value).every(([key, item]) => !["__proto__", "prototype", "constructor"].includes(key) && bounded(item, depth + 1));
+  return Object.keys(value).length <= itemLimit && Object.entries(value).every(([key, item]) => !["__proto__", "prototype", "constructor"].includes(key) && bounded(item, itemLimit, depth + 1));
 }
 
 function validFiles(value: unknown, compress: boolean, allowHardware: boolean): boolean {
@@ -231,6 +239,7 @@ function validSlot(slot: string, value: unknown, allowHardware: boolean): boolea
   if (slot.endsWith(".ranges")) return Array.isArray(value) && value.every(range => object(range) && Number.isSafeInteger(range.start) && Number.isSafeInteger(range.end) && Number(range.start) >= 1 && Number(range.end) >= Number(range.start));
   if (slot === "PdfInsertBlankFlow.positions") return Array.isArray(value) && value.every(position => Number.isSafeInteger(position) && position >= 0);
   if (slot.endsWith(".cover")) return object(value) && ["keep", "remove", "replace"].includes(String(value.kind)) && (value.kind !== "replace" || typeof value.source_path === "string");
+  // Older Goop versions saved every per-track value; forms now migrate and retire these.
   if (["AudioBatchEditor.titles", "AudioBatchEditor.tracks"].includes(slot)) return object(value) && Object.values(value).every(item => typeof item === "string");
   if (slot === "CropEditor.crop" || slot === "ImageCropFlow.rect") {
     if (slot === "ImageCropFlow.rect" && value === null) return true;
@@ -289,6 +298,34 @@ function encodeDraftEntriesWithSize(entries: DraftEntries): { raw: string; encod
   return { raw, encodedBytes };
 }
 
+type EncodedDrafts = {
+  shared: string; sharedBytes: number; editsJson: string; hasEdits: boolean; count: number;
+  /** The older Goop's values the shared text still holds; none once memory holds no older slot. */
+  kept: Record<string, string>;
+};
+
+/**
+ * Encodes the shared drafts and the tag edits apart, each in its own envelope.
+ * The limits apply to both together, as they are one save.
+ */
+function encodeDraftParts(entries: DraftEntries): EncodedDrafts {
+  const shared: DraftEntries = {};
+  const edits: DraftEntries = {};
+  for (const [key, entry] of Object.entries(entries)) (tagSaveSlot(key) === null ? shared : edits)[key] = entry;
+  const hasEdits = Object.keys(edits).length > 0;
+  // The released writer always emits compact JSON. Even a Clear that restores
+  // the same entries must break the pair when an older Goop rewrites them.
+  const sharedRaw = JSON.stringify({version:2, entries: shared}, storedValue) + (hasEdits ? "\n" : "");
+  const editsJson = JSON.stringify(edits, storedValue);
+  const editsRaw = tagSaveEnvelope(editsJson);
+  const sharedBytes = textBytes(sharedRaw);
+  const length = sharedRaw.length + (hasEdits ? editsRaw.length : 0);
+  const encodedBytes = sharedBytes + (hasEdits ? textBytes(editsRaw) : 0);
+  const count = Object.keys(entries).length;
+  if (length > DRAFT_BYTE_LIMIT || encodedBytes > DRAFT_BYTE_LIMIT || count > DRAFT_ENTRY_LIMIT) throw new DraftLimitError({ entries: count, bytes: encodedBytes });
+  return { shared: sharedRaw, sharedBytes, editsJson, hasEdits, count, kept: legacyTagValues(shared) };
+}
+
 export function encodeDraftEntries(entries: DraftEntries): string {
   return encodeDraftEntriesWithSize(entries).raw;
 }
@@ -299,6 +336,12 @@ export type DraftProtectionReason = "malformed" | "future" | "oversized" | "read
 export type DraftLoadOutcome =
   | { kind: "ready"; entries: DraftEntries }
   | { kind: "migration_pending"; entries: DraftEntries; legacy_raw: string }
+  // The load took in older tag values no tag save holds, and saving them
+  // failed: memory holds their only copy, so the next save writes them.
+  | { kind: "save_pending"; entries: DraftEntries }
+  // Both saves together are over a limit: every readable draft is kept, and
+  // nothing is written until the user frees room.
+  | { kind: "full"; entries: DraftEntries; limit: DraftLimitCounts }
   | { kind: "protected"; reason: DraftProtectionReason };
 export type DraftReadOutcome =
   | { kind: "v2"; entries: DraftEntries }
@@ -319,16 +362,106 @@ function admissible(key: string, entry: Record<string, unknown>, version: 1 | 2)
   const allowed = version === 1 && slot.startsWith("VideoOptionsPanel.")
     ? LEGACY_VIDEO_SLOTS.has(slot)
     : SLOTS.has(slot);
-  return allowed && bounded(entry.value) && validSlot(slot, entry.value, version === 2);
+  return allowed && bounded(entry.value, SHARED_ITEM_LIMIT) && validSlot(slot, entry.value, version === 2);
+}
+
+// How the tag save checks one slot's value, and the part of the value an
+// editor holds that a draft keeps, or null when a save keeps none of it.
+type TagSaveSlot = {
+  readonly valid: (value: unknown) => boolean;
+  readonly storable: (value: unknown) => Readonly<Record<string, unknown>> | null;
+};
+// Edits are kept or dropped one by one, each trimmed to what a draft reads back.
+const editsSlot = (keyAllowed: (key: string) => boolean): TagSaveSlot => ({
+  valid: value => validTagEdits(value, keyAllowed),
+  storable: value => object(value) ? storableTagEdits(value, keyAllowed) : null,
+});
+const setAsideSlot = (keyAllowed: (key: string) => boolean): TagSaveSlot => ({
+  valid: value => validSetAside(value, keyAllowed),
+  storable: value => validSetAside(value, keyAllowed) ? storableSetAside(value) : null,
+});
+const audioTagKey = (key: string) => AUDIO_TAG_KEYS.includes(key);
+
+// Audio tag edits, and the older values a load set aside, are saved under their
+// own key, in their own envelope. Goop 0.3.12 refuses every saved draft when
+// one has a slot it does not know, so the drafts it reads must never hold these.
+const TAG_SAVE_SLOTS = new Map<string, TagSaveSlot>([
+  ["AudioTagForm.edits", editsSlot(audioTagKey)],
+  ["AudioBatchEditor.titleEdits", editsSlot(editPathAllowed)],
+  ["AudioBatchEditor.trackEdits", editsSlot(editPathAllowed)],
+  ["AudioTagForm.setAside", setAsideSlot(audioTagKey)],
+  ["AudioBatchEditor.titlesSetAside", setAsideSlot(editPathAllowed)],
+  ["AudioBatchEditor.tracksSetAside", setAsideSlot(editPathAllowed)],
+]);
+
+/** The tag save slot a key names, or null for any other draft. */
+function tagSaveSlot(key: string): TagSaveSlot | null {
+  let parts: unknown;
+  try { parts = JSON.parse(key); } catch { return null; }
+  if (!strings(parts) || parts.length < 2 || parts.length > 20 || parts[0] !== "metadata") return null;
+  return TAG_SAVE_SLOTS.get(parts[parts.length - 1]) ?? null;
+}
+
+export function mergeRestoredDrafts(saved: DraftEntries, live: DraftEntries): DraftEntries {
+  const merged = { ...saved };
+  let changed = false;
+  for (const [key, entry] of Object.entries(live)) {
+    if (!Object.hasOwn(saved, key)) {
+      merged[key] = entry;
+      changed = true;
+      continue;
+    }
+    const restored = saved[key].value;
+    if (tagSaveSlot(key) === null || !object(restored) || !object(entry.value)) continue;
+    if (Object.keys(entry.value).some(field => !Object.hasOwn(restored, field))) {
+      merged[key] = { value: { ...entry.value, ...restored } };
+      changed = true;
+    }
+  }
+  return changed ? merged : saved;
+}
+
+/**
+ * Whether a strict read of the tag save keeps one entry. Only this Goop reads
+ * the tag save, so its maps have no item limit: older drafts, set-aside texts
+ * and merged track paths may pass 1,000, and the save's byte limit bounds them.
+ */
+function admissibleEdit(key: string, entry: Record<string, unknown>): boolean {
+  const slot = tagSaveSlot(key);
+  return slot !== null && bounded(entry.value, Infinity) && slot.valid(entry.value);
+}
+
+type DraftEntry = DraftEntries[string];
+// What a save keeps of one entry: the entry itself, the storable part of a tag
+// save map, "empty" when such a map has nothing left to keep, or null when a
+// strict read would refuse it. A tag save map is trimmed before that read.
+type Admission = DraftEntry | "empty" | null;
+
+function admitEntry(key: string, entry: DraftEntry): Admission {
+  let stored: unknown;
+  try { stored = JSON.parse(JSON.stringify(entry, storedValue)); } catch { return null; }
+  if (!object(stored)) return null;
+  const slot = tagSaveSlot(key);
+  if (slot === null) return admissible(key, stored, 2) ? entry : null;
+  const value = slot.storable(stored.value);
+  if (value === null) return null;
+  if (Object.keys(value).length === 0) return "empty";
+  return admissibleEdit(key, { value }) ? { value } : null;
 }
 
 // Entries are replaced, never mutated, so a verdict holds while its object lives.
-const admissions = new WeakMap<object, { key: string; admitted: boolean }>();
+const admissions = new WeakMap<object, { key: string; admission: Admission }>();
 
 /**
- * Splits entries into those a strict read would keep and the keys of those it
+ * Splits entries into what a strict read would keep and the keys of those it
  * would refuse. Saving only the first part means one oversized or unknown
  * draft is not restored after a restart, instead of every draft being refused.
+ * An edit map keeps or drops each edit on its own: one of another shape, for a
+ * key its form doesn't have, or with a value too long to store is dropped, and
+ * a kept one forgets a replaced value or stored record a draft would not read
+ * back, so its form asks about it again after a restart. The map is left out
+ * when no edit is left, and skipped only when it is not a map; the form shows
+ * which values a restart would lose.
  */
 export function admitDraftEntries(entries: DraftEntries): { admitted: DraftEntries; skipped: string[] } {
   const admitted: DraftEntries = {};
@@ -336,13 +469,11 @@ export function admitDraftEntries(entries: DraftEntries): { admitted: DraftEntri
   for (const [key, entry] of Object.entries(entries)) {
     let verdict = admissions.get(entry);
     if (verdict?.key !== key) {
-      let stored: unknown;
-      try { stored = JSON.parse(JSON.stringify(entry, storedValue)); } catch { stored = null; }
-      verdict = { key, admitted: object(stored) && admissible(key, stored, 2) };
+      verdict = { key, admission: admitEntry(key, entry) };
       admissions.set(entry, verdict);
     }
-    if (verdict.admitted) admitted[key] = entry;
-    else skipped.push(key);
+    if (verdict.admission === null) skipped.push(key);
+    else if (verdict.admission !== "empty") admitted[key] = verdict.admission;
   }
   return { admitted, skipped };
 }
@@ -357,7 +488,12 @@ function oversizedReason(raw: string, version: 1 | 2): DraftDecodeError["reason"
   return match !== null && Number(match[1]) <= version ? "oversized" : "future";
 }
 
-function decodeDraftEnvelope(raw: string, version: 1 | 2, strict: boolean): DraftEntries {
+type EntryAdmission = (key: string, entry: Record<string, unknown>) => boolean;
+
+type DraftEnvelope = Record<string, unknown> & { entries: Record<string, unknown> };
+
+// One stored save's top level, checked at its expected version.
+function parseDraftEnvelope(raw: string, version: 1 | 2): DraftEnvelope {
   if (raw.length > DRAFT_BYTE_LIMIT || new TextEncoder().encode(raw).length > DRAFT_BYTE_LIMIT) throw new DraftDecodeError(oversizedReason(raw, version));
   let data: unknown;
   try { data = JSON.parse(raw); } catch { throw new DraftDecodeError("malformed"); }
@@ -368,9 +504,27 @@ function decodeDraftEnvelope(raw: string, version: 1 | 2, strict: boolean): Draf
   // this limit applies too.
   if (Object.keys(data.entries).length > DRAFT_ENTRY_LIMIT) throw new DraftDecodeError("oversized");
   if (data.version !== version) throw new DraftDecodeError("malformed");
+  return data as DraftEnvelope;
+}
+
+function decodeDraftEnvelope(
+  raw: string,
+  version: 1 | 2,
+  strict: boolean,
+  admit: EntryAdmission = (key, entry) => admissible(key, entry, version),
+): DraftEntries {
+  return decodeEnvelopeEntries(parseDraftEnvelope(raw, version).entries, version, strict, admit);
+}
+
+function decodeEnvelopeEntries(
+  stored: Record<string, unknown>,
+  version: 1 | 2,
+  strict: boolean,
+  admit: EntryAdmission,
+): DraftEntries {
   const entries: DraftEntries = {};
-  for (const [key, entry] of Object.entries(data.entries)) {
-    if (!object(entry) || !admissible(key, entry, version)) {
+  for (const [key, entry] of Object.entries(stored)) {
+    if (!object(entry) || !admit(key, entry)) {
       if (strict) throw new DraftDecodeError("malformed");
       continue;
     }
@@ -390,36 +544,212 @@ function decodeDraftEnvelope(raw: string, version: 1 | 2, strict: boolean): Draf
   return entries;
 }
 
-export function decodeDraftEntries(raw: string): DraftEntries {
+// The tag save: its edits, the shared save it was written with, and the older
+// Goop's values it took in from that shared save.
+type TagSave = { entries: DraftEntries; pair: DraftPair | undefined; absorbed: LegacyAbsorbed };
+const NO_TAG_SAVE: TagSave = { entries: {}, pair: undefined, absorbed: {} };
+
+// undefined when absent, null when present in another form.
+function storedPair(value: unknown): DraftPair | undefined | null {
+  if (value === undefined) return undefined;
+  return object(value) && exactKeys(value, ["before", "after"]) && isDraftHash(value.before, true) && isDraftHash(value.after, true)
+    ? { before: value.before, after: value.after }
+    : null;
+}
+
+function storedAbsorbed(value: unknown): LegacyAbsorbed | null {
+  if (value === undefined) return {};
+  return object(value) && Object.entries(value).every(([key, hash]) => isDraftHash(key) && isDraftHash(hash))
+    ? value as LegacyAbsorbed
+    : null;
+}
+
+/** A strict read refuses a pair or a taken-in record of another form; recovery drops it. */
+function decodeTagSave(raw: string, strict: boolean): TagSave {
+  const data = parseDraftEnvelope(raw, TAG_EDIT_VERSION);
+  const entries = decodeEnvelopeEntries(data.entries, TAG_EDIT_VERSION, strict, admissibleEdit);
+  const pair = storedPair(data.pair);
+  const absorbed = storedAbsorbed(data.absorbed);
+  if (strict && (pair === null || absorbed === null)) throw new DraftDecodeError("malformed");
+  return { entries, pair: pair ?? undefined, absorbed: absorbed ?? {} };
+}
+
+function decodeSharedDrafts(raw: string): DraftEntries {
+  const parsed: unknown = JSON.parse(raw);
+  if (!object(parsed) || (parsed.version !== 1 && parsed.version !== 2)) return {};
+  return decodeDraftEnvelope(raw, parsed.version, false);
+}
+
+/**
+ * The entries Goop 0.3.12 could restore from one shared save stored under a key
+ * it reads at `keyVersion`: its load keeps them, or its recovery offers them.
+ * Recovery skips each entry it can't use, so so does this. Empty when it reads
+ * none: a newer, oversized or unparseable save.
+ */
+export function decodeReplayableDrafts(raw: string, keyVersion: 1 | 2): DraftEntries {
   try {
+    if (raw.length > DRAFT_BYTE_LIMIT) return {};
     const parsed: unknown = JSON.parse(raw);
-    if (!object(parsed) || (parsed.version !== 1 && parsed.version !== 2)) return {};
+    if (!object(parsed) || (parsed.version !== 1 && parsed.version !== 2) || parsed.version > keyVersion) return {};
     return decodeDraftEnvelope(raw, parsed.version, false);
   } catch { return {}; }
 }
 
-/** Read and validate protected storage without performing a write. */
-export function readDraftEntriesOutcome(storage: Storage): DraftReadOutcome {
-  let current: string | null;
-  try { current = storage.getItem(DRAFT_STORAGE_KEY); } catch { return { kind: "protected", reason: "read_error" }; }
-  if (current !== null) {
-    try { return { kind: "v2", entries: decodeDraftEnvelope(current, 2, true) }; }
-    catch (error) { return { kind: "protected", reason: error instanceof DraftDecodeError ? error.reason : "malformed" }; }
-  }
-  let legacyRaw: string | null;
-  try { legacyRaw = storage.getItem(LEGACY_DRAFT_STORAGE_KEY); } catch { return { kind: "protected", reason: "read_error" }; }
-  if (legacyRaw === null) return { kind: "empty" };
-  try { return { kind: "legacy", entries: decodeDraftEnvelope(legacyRaw, 1, false), legacy_raw: legacyRaw }; }
+function readableOr<T>(decode: () => T, fallback: T): T {
+  try { return decode(); } catch { return fallback; }
+}
+
+// Every readable entry of a backup holding each saved part by its storage key.
+function decodeDraftParts(parts: Record<string, unknown>): DraftEntries {
+  const current = parts[DRAFT_STORAGE_KEY];
+  const shared = current ?? parts[LEGACY_DRAFT_STORAGE_KEY];
+  const edits = parts[TAG_EDIT_STORAGE_KEY];
+  const tagSave = typeof edits === "string" ? readableOr(() => decodeTagSave(edits, false), NO_TAG_SAVE) : NO_TAG_SAVE;
+  return reconcileTagDrafts({
+    entries: { ...(typeof shared === "string" ? readableOr(() => decodeSharedDrafts(shared), {}) : {}), ...tagSave.entries },
+    status: pairStatus(typeof current === "string" ? current : null, tagSave.pair),
+    absorbed: tagSave.absorbed,
+  });
+}
+
+/** Every entry of a saved copy that can still be read, skipping the rest. */
+export function decodeDraftEntries(raw: string): DraftEntries {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (object(parsed) && object(parsed.parts)) return decodeDraftParts(parsed.parts);
+    return reconcileTagDrafts({ entries: decodeSharedDrafts(raw), status: "foreign", absorbed: {} });
+  } catch { return {}; }
+}
+
+/**
+ * The saved drafts as one string, for a backup recovery can read back: the
+ * shared drafts alone while no edits are saved, else each part by its key.
+ */
+export function readSavedDraftsRaw(storage: Storage): string | null {
+  const current = storage.getItem(DRAFT_STORAGE_KEY);
+  const sharedKey = current === null ? LEGACY_DRAFT_STORAGE_KEY : DRAFT_STORAGE_KEY;
+  const shared = current ?? storage.getItem(LEGACY_DRAFT_STORAGE_KEY);
+  const edits = storage.getItem(TAG_EDIT_STORAGE_KEY);
+  if (edits === null) return shared;
+  return JSON.stringify({ parts: { ...(shared === null ? {} : { [sharedKey]: shared }), [TAG_EDIT_STORAGE_KEY]: edits } });
+}
+
+const READ_FAILED = Symbol("read failed");
+function readKey(storage: Storage, key: string): string | null | typeof READ_FAILED {
+  try { return storage.getItem(key); } catch { return READ_FAILED; }
+}
+
+type PartRead<T> = { kind: "empty" } | { kind: "readable"; part: T } | { kind: "protected"; reason: DraftProtectionReason };
+const READ_ERROR: PartRead<never> = { kind: "protected", reason: "read_error" };
+
+function decodedPart<T>(decode: () => T): PartRead<T> {
+  try { return { kind: "readable", part: decode() }; }
   catch (error) { return { kind: "protected", reason: error instanceof DraftDecodeError ? error.reason : "malformed" }; }
 }
 
+// The shared drafts: the current save, else an older Goop's legacy one.
+type SharedPart = { entries: DraftEntries; current: string | null; legacyRaw: string | null };
+
+function readSharedPart(storage: Storage): PartRead<SharedPart> {
+  const current = readKey(storage, DRAFT_STORAGE_KEY);
+  if (current === READ_FAILED) return READ_ERROR;
+  if (current !== null) return decodedPart(() => ({ entries: decodeDraftEnvelope(current, 2, true), current, legacyRaw: null }));
+  const legacyRaw = readKey(storage, LEGACY_DRAFT_STORAGE_KEY);
+  if (legacyRaw === READ_FAILED) return READ_ERROR;
+  if (legacyRaw === null) return { kind: "empty" };
+  return decodedPart(() => ({ entries: decodeDraftEnvelope(legacyRaw, 1, false), current: null, legacyRaw }));
+}
+
+function readTagPart(raw: ReturnType<typeof readKey>): PartRead<TagSave> {
+  if (raw === READ_FAILED) return READ_ERROR;
+  return raw === null ? { kind: "empty" } : decodedPart(() => decodeTagSave(raw, true));
+}
+
+export type DraftKeyClass = "empty" | "readable" | DraftProtectionReason;
+const keyClass = (read: PartRead<unknown>): DraftKeyClass => read.kind === "protected" ? read.reason : read.kind;
+
+/** How each save reads now. Both are always read, whatever the other holds. */
+export function classifySavedDrafts(storage: Storage): { shared: DraftKeyClass; tag: DraftKeyClass } {
+  return { shared: keyClass(readSharedPart(storage)), tag: keyClass(readTagPart(readKey(storage, TAG_EDIT_STORAGE_KEY))) };
+}
+
+// A newer Goop's save or a refused read outranks a save this Goop cannot
+// parse: replacing either could lose drafts another reader still holds.
+const HARD_REFUSALS: ReadonlySet<DraftProtectionReason> = new Set(["future", "read_error"]);
+function refusal(...reads: readonly PartRead<unknown>[]): DraftProtectionReason | null {
+  const reasons = reads.flatMap(read => read.kind === "protected" ? [read.reason] : []);
+  return reasons.find(reason => HARD_REFUSALS.has(reason)) ?? reasons[0] ?? null;
+}
+
+// The writer's own measure, so a load over a limit says so before any save.
+export function combinedLimit(entries: DraftEntries, current: string | null = null, hasSide = false): DraftLimitCounts | null {
+  try {
+    const encoded = encodeDraftParts(admitDraftEntries(entries).admitted);
+    const planned = planDraftWrite(encoded, current, hasSide);
+    return planned.fits ? null : { entries: encoded.count, bytes: planned.bytes };
+  } catch (error) {
+    if (error instanceof DraftLimitError) return error.counts;
+    throw error;
+  }
+}
+
+/**
+ * What a load reads, and whether it is over a limit. `owed` says the shared
+ * drafts still hold an older Goop's tag slot or the tag save still records
+ * older values, so the caller must save: a new value has no other copy, and
+ * the shared drafts must lose every older slot.
+ */
+export function readSavedDrafts(storage: Storage): { read: DraftReadOutcome; limit: DraftLimitCounts | null; owed: boolean } {
+  const shared = readSharedPart(storage);
+  const rawTag = readKey(storage, TAG_EDIT_STORAGE_KEY);
+  const tag = readTagPart(rawTag);
+  const reason = refusal(shared, tag);
+  if (reason !== null) return { read: { kind: "protected", reason }, limit: null, owed: false };
+  const sharedPart = shared.kind === "readable" ? shared.part : null;
+  const tagSave = tag.kind === "readable" ? tag.part : NO_TAG_SAVE;
+  const merged = { ...sharedPart?.entries, ...tagSave.entries };
+  const count = Object.keys(merged).length;
+  const current = sharedPart?.current ?? null;
+  const bytes = textBytes(current ?? sharedPart?.legacyRaw ?? "") + (typeof rawTag === "string" ? textBytes(rawTag) : 0);
+  const entries = reconcileTagDrafts({
+    entries: merged,
+    status: pairStatus(sharedPart?.current ?? null, tagSave.pair),
+    absorbed: tagSave.absorbed,
+  });
+  const limit = count > DRAFT_ENTRY_LIMIT || bytes > DRAFT_BYTE_LIMIT
+    ? { entries: count, bytes }
+    : combinedLimit(entries, current, tag.kind === "readable");
+  const owed = legacyTagSaveOwed(merged, tagSave.absorbed);
+  if (sharedPart?.legacyRaw) return { read: { kind: "legacy", entries, legacy_raw: sharedPart.legacyRaw }, limit, owed };
+  if (sharedPart === null && Object.keys(entries).length === 0) return { read: { kind: "empty" }, limit, owed };
+  return { read: { kind: "v2", entries }, limit, owed };
+}
+
+/**
+ * Read and validate protected storage without performing a write. Both saves
+ * are read as strictly as each other, and either one refused protects both.
+ */
+export function readDraftEntriesOutcome(storage: Storage): DraftReadOutcome {
+  return readSavedDrafts(storage).read;
+}
+
+/**
+ * Load the saved drafts. The only writes are the ones a load owes: moving an
+ * older format forward, and saving older tag values it took in or set aside,
+ * so a later older session cannot replace their only copy, which also removes
+ * the older slots from the shared drafts.
+ */
 export function loadDraftEntriesOutcome(storage: Storage): DraftLoadOutcome {
-  const read = readDraftEntriesOutcome(storage);
+  const { read, limit, owed } = readSavedDrafts(storage);
   if (read.kind === "protected") return read;
-  if (read.kind === "v2") return { kind: "ready", entries: read.entries };
-  if (read.kind === "empty") return { kind: "ready", entries: {} };
-  if (saveDraftEntries(storage, read.entries)) return { kind: "ready", entries: read.entries };
-  return { kind: "migration_pending", entries: read.entries, legacy_raw: read.legacy_raw };
+  const entries = read.kind === "empty" ? {} : read.entries;
+  if (limit !== null) return { kind: "full", entries, limit };
+  if (read.kind === "legacy") {
+    if (saveDraftEntries(storage, entries)) return { kind: "ready", entries };
+    return { kind: "migration_pending", entries, legacy_raw: read.legacy_raw };
+  }
+  if (!owed || saveDraftEntries(storage, entries)) return { kind: "ready", entries };
+  return { kind: "save_pending", entries };
 }
 
 export function loadBrowserDraftEntriesOutcome(): DraftLoadOutcome {
@@ -450,6 +780,48 @@ function closeFailedPersistence(
   if (owner !== null) recorder.cancelSetup(owner);
 }
 
+// The older Goop's tag values a stored shared text holds, which this save's edits take in.
+function absorbedFrom(current: string | null): Record<string, string> {
+  if (current === null || !mayHoldLegacyTagDrafts(current)) return {};
+  return legacyTagValues(readableOr(() => decodeSharedDrafts(current), {}));
+}
+
+function planDraftWrite(encoded: EncodedDrafts, current: string | null, hasSide: boolean): PlannedTagSave {
+  return planTagSave({
+    shared: encoded.shared,
+    sharedBytes: encoded.sharedBytes,
+    current,
+    entriesJson: encoded.editsJson,
+    needed: encoded.hasEdits || hasSide,
+    absorbed: absorbedFrom(current),
+    kept: encoded.kept,
+    byteLimit: DRAFT_BYTE_LIMIT,
+  });
+}
+
+function refuseFuture(raw: string | null, version: 1 | 2) {
+  if (raw === null) return;
+  try {
+    parseDraftEnvelope(raw, version);
+  } catch (error) {
+    if (!(error instanceof DraftDecodeError) || error.reason === "future") throw error;
+  }
+}
+
+function writeDraftParts(storage: Storage, encoded: EncodedDrafts): PlannedTagSave {
+  const current = storage.getItem(DRAFT_STORAGE_KEY);
+  const side = storage.getItem(TAG_EDIT_STORAGE_KEY);
+  if (current === null) refuseFuture(storage.getItem(LEGACY_DRAFT_STORAGE_KEY), 1);
+  else refuseFuture(current, 2);
+  refuseFuture(side, TAG_EDIT_VERSION);
+  const planned = planDraftWrite(encoded, current, side !== null);
+  if (!planned.fits) return planned;
+  if (planned.text !== null) storage.setItem(TAG_EDIT_STORAGE_KEY, planned.text);
+  storage.setItem(DRAFT_STORAGE_KEY, encoded.shared);
+  if (planned.finished !== null) storage.setItem(TAG_EDIT_STORAGE_KEY, planned.finished);
+  return planned;
+}
+
 /**
  * One authoritative persistence attempt:
  *
@@ -468,9 +840,9 @@ export function persistDraftEntries(
     kind: "draft_encode",
     subjectId: "workspace_drafts",
   });
-  let encoded: { raw: string; encodedBytes: number };
+  let encoded: EncodedDrafts;
   try {
-    encoded = encodeDraftEntriesWithSize(admitDraftEntries(entries).admitted);
+    encoded = encodeDraftParts(admitDraftEntries(entries).admitted);
   } catch (error) {
     closeFailedPersistence(recorder, owner, encodeSpan);
     return error instanceof DraftLimitError
@@ -484,16 +856,21 @@ export function persistDraftEntries(
     kind: "storage_write",
     subjectId: "workspace_drafts",
   });
+  let written: PlannedTagSave;
   try {
     if (consumeNextDraftWriteFailure()) throw new Error("injected draft write failure");
-    storage.setItem(DRAFT_STORAGE_KEY, encoded.raw);
+    written = writeDraftParts(storage, encoded);
   } catch {
     closeFailedPersistence(recorder, owner, writeSpan);
     return { ok: false, phase: "write" };
   }
+  if (!written.fits) {
+    closeFailedPersistence(recorder, owner, writeSpan);
+    return { ok: false, phase: "encode", limit: { entries: encoded.count, bytes: written.bytes } };
+  }
   if (writeSpan !== null) recorder.endSpan(writeSpan);
   if (owner !== null) recorder.settleSetup(owner);
-  return { ok: true, encoded_bytes: encoded.encodedBytes };
+  return { ok: true, encoded_bytes: written.bytes };
 }
 
 export function saveDraftEntries(storage: Storage, entries: DraftEntries): boolean {

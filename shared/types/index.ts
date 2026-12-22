@@ -25,6 +25,7 @@ export * from './CoverArtOp';
 export * from './CropRect';
 export * from './DebridProbeInfo';
 export * from './DirectFileInfo';
+export * from './ExpectedTags';
 export * from './ExtractNamingScheme';
 export * from './ExtractRequest';
 export * from './ExtractResult';

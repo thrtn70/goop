@@ -687,14 +687,13 @@ pub fn run() {
             let metadata_worker: WorkerFn = Arc::new(move |id, payload, signals| {
                 let s = sink_for_meta.clone();
                 Box::pin(async move {
-                    let MetadataOperation::Write { items, backup } =
-                        serde_json::from_value::<MetadataOperation>(payload)
-                            .map_err(|e| GoopError::Queue(format!("bad metadata payload: {e}")))?;
+                    let (items, backup) = metadata_batch(payload)?;
                     if items.is_empty() {
                         return Err(GoopError::Queue("metadata write: no files in batch".into()));
                     }
                     let started = std::time::Instant::now();
                     let total = items.len();
+                    check_metadata_batch(items.clone()).await?;
                     for (i, item) in items.iter().enumerate() {
                         if signals.cancel.is_cancelled() {
                             return Err(GoopError::Cancelled);
@@ -708,8 +707,11 @@ pub fn run() {
                             encoder: None,
                         });
                         let it = item.clone();
-                        tokio::task::spawn_blocking(move || goop_metadata::write_item(&it, backup))
-                            .await
+                        let token = signals.cancel.clone();
+                        tokio::task::spawn_blocking(move || {
+                            goop_metadata::write_item(&it, backup, &|| token.is_cancelled())
+                        })
+                        .await
                             .map_err(|e| GoopError::Queue(e.to_string()))?
                             .map_err(GoopError::from)?;
                     }
@@ -916,6 +918,7 @@ pub fn run() {
             commands::image::image_decoders,
             commands::metadata::metadata_read,
             commands::metadata::metadata_run,
+            commands::metadata::metadata_same_files,
             commands::history::history_list,
             commands::history::history_counts,
             commands::thumbnail::thumbnail_get,
@@ -951,6 +954,180 @@ pub fn run() {
             eprintln!("error while running tauri application: {error}");
             tracing::error!(%error, "failed to start");
             logging::flush();
+        }
+    }
+}
+
+/// The files and backup choice of a queued tag save of either kind. A payload
+/// this build can't read, or a checked save missing a read, fails before any
+/// file is touched.
+fn metadata_batch(
+    payload: serde_json::Value,
+) -> Result<(Vec<goop_core::MetadataWriteItem>, bool), GoopError> {
+    serde_json::from_value::<MetadataOperation>(payload)
+        .map_err(|e| GoopError::Queue(format!("bad metadata payload: {e}")))?
+        .into_batch()
+}
+
+/// Checks a tag-save batch against its files before any is written, so a
+/// batch whose file changed after the user read it writes nothing.
+/// Each write checks its file again under the writer's lock.
+async fn check_metadata_batch(items: Vec<goop_core::MetadataWriteItem>) -> Result<(), GoopError> {
+    tokio::task::spawn_blocking(move || goop_metadata::check_items(&items))
+        .await
+        .map_err(|e| GoopError::Queue(e.to_string()))?
+        .map_err(GoopError::from)
+}
+
+#[cfg(test)]
+mod metadata_batch_tests {
+    use super::*;
+    use goop_core::{AudioTags, CoverArtOp, ExpectedTags, JobKind, MetadataWriteItem};
+
+    fn never() -> bool {
+        false
+    }
+
+    fn view_of(path: &std::path::Path) -> ExpectedTags {
+        let (shown, _cover, raw) = goop_metadata::audio::read_audio(path).unwrap();
+        ExpectedTags {
+            shown,
+            stored: raw.into_iter().filter(|t| t.group == "Tags").collect(),
+        }
+    }
+
+    fn titled(title: &str) -> AudioTags {
+        AudioTags {
+            title: Some(title.into()),
+            ..Default::default()
+        }
+    }
+
+    fn save(
+        path: &std::path::Path,
+        title: &str,
+        expected: Option<ExpectedTags>,
+    ) -> MetadataWriteItem {
+        MetadataWriteItem {
+            path: path.to_string_lossy().into_owned(),
+            audio: titled(title),
+            cover_art: CoverArtOp::Keep,
+            expected,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_batch_with_a_changed_file_is_refused_with_the_sentence() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates/goop-metadata/tests/fixtures/silent.mp3");
+        let a = dir.path().join("a.mp3");
+        let b = dir.path().join("b.mp3");
+        std::fs::copy(&fixture, &a).unwrap();
+        std::fs::copy(&fixture, &b).unwrap();
+        for path in [&a, &b] {
+            goop_metadata::write_item(&save(path, "Shown", None), false, &never).unwrap();
+        }
+        let shown = view_of(&a);
+        let batch = vec![
+            save(&a, "A mine", Some(shown.clone())),
+            save(&b, "B mine", Some(shown)),
+        ];
+        check_metadata_batch(batch.clone()).await.unwrap();
+
+        goop_metadata::write_item(&save(&b, "Newer", None), false, &never).unwrap();
+        let refused = check_metadata_batch(batch).await.unwrap_err();
+        assert!(
+            matches!(refused, GoopError::InvalidRequest(_)),
+            "{refused:?}"
+        );
+        assert_eq!(
+            refused.user_message(),
+            "The tags in b.mp3 changed after you opened it, so Goop didn't save over them. \
+             Open it again and redo your edit."
+        );
+    }
+
+    /// The payload type of the released 0.3.12 (`f95e1ce`): one variant, and
+    /// items without `expected`.
+    #[derive(Debug, serde::Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    #[allow(dead_code)]
+    enum ReleasedOperation {
+        Write {
+            items: Vec<ReleasedItem>,
+            backup: bool,
+        },
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    #[allow(dead_code)]
+    struct ReleasedItem {
+        path: String,
+        audio: AudioTags,
+        cover_art: CoverArtOp,
+    }
+
+    fn checked(path: &std::path::Path) -> MetadataWriteItem {
+        save(
+            path,
+            "Mine",
+            Some(ExpectedTags {
+                shown: titled("Shown"),
+                stored: Vec::new(),
+            }),
+        )
+    }
+
+    #[test]
+    fn a_checked_save_survives_a_restart_and_only_this_build_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("queue.db");
+        let song = dir.path().join("a.flac");
+        let op = MetadataOperation::CheckedWrite {
+            items: vec![checked(&song)],
+            backup: false,
+        };
+        let job = commands::metadata::metadata_job(&op).unwrap();
+        QueueStore::open(&db).unwrap().insert(&job).unwrap();
+
+        // A restart: open the queue again and reconcile it as startup does.
+        let store = QueueStore::open(&db).unwrap();
+        store.reconcile().unwrap();
+        let queued = store
+            .next_queued(&JobKind::Metadata, i64::MAX)
+            .unwrap()
+            .expect("the save is still queued");
+        assert_eq!(queued.id, job.id);
+        assert_eq!(queued.payload["kind"], serde_json::json!("checked_write"));
+
+        let released = serde_json::from_value::<ReleasedOperation>(queued.payload.clone());
+        assert!(released.is_err(), "0.3.12 must refuse it: {released:?}");
+        let (items, backup) = metadata_batch(queued.payload).unwrap();
+        assert_eq!((items, backup), (vec![checked(&song)], false));
+    }
+
+    #[test]
+    fn the_worker_reads_a_legacy_save_and_refuses_a_checked_one_missing_its_read() {
+        let song = std::path::Path::new("/music/a.flac");
+        let legacy = serde_json::json!({
+            "kind": "write",
+            "items": [{ "path": "/music/a.flac", "audio": { "title": "Mine" }, "cover_art": { "kind": "keep" } }],
+            "backup": true,
+        });
+        let (items, backup) = metadata_batch(legacy).unwrap();
+        assert_eq!((items, backup), (vec![save(song, "Mine", None)], true));
+
+        let missing = serde_json::to_value(MetadataOperation::CheckedWrite {
+            items: vec![checked(song), save(song, "Mine", None)],
+            backup: false,
+        })
+        .unwrap();
+        match metadata_batch(missing) {
+            Err(GoopError::Queue(message)) => {
+                assert!(message.starts_with("bad metadata payload"), "{message}")
+            }
+            other => panic!("expected a bad payload, got {other:?}"),
         }
     }
 }

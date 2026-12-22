@@ -10,6 +10,7 @@ import ConvertPage from "@/pages/ConvertPage";
 import CompressPage from "@/pages/CompressPage";
 import PdfFlow from "@/features/pdf/PdfFlow";
 import { WorkspaceDraftProvider } from "../workspaceDrafts";
+import { memoryStorage } from "@/test/memoryStorage";
 const mocks = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn(), image: vi.fn(), metadata: vi.fn(), pdf: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open, save: mocks.save }));
 vi.mock("@/features/convert/DropZone", () => ({ default: ({children}: {children: React.ReactNode}) => children }));
@@ -17,12 +18,13 @@ vi.mock("@/features/presets/PresetChips", () => ({ default: () => null }));
 vi.mock("@/features/presets/PresetSaveDialog", () => ({ default: () => null }));
 vi.mock("@/ipc/commands", async (original) => {
  const real = await original<typeof import("@/ipc/commands")>();
- return {...real, api: {...real.api, sidecar: {...real.api.sidecar, tessdataInstalled: vi.fn().mockResolvedValue([{code: "eng"}])}, image: {...real.api.image, run: mocks.image}, metadata: {...real.api.metadata, run: mocks.metadata, read: vi.fn(async (paths: string[]) => paths.map(path => ({path, domain: "audio", audio: {title: "Original"}, cover_art: null, raw: []})))}, pdf: {...real.api.pdf, run: mocks.pdf, probe: vi.fn().mockResolvedValue({pages: 3})}, handoff: {...real.api.handoff, resolve: vi.fn(async (sources: {output_path: string}[]) => sources.map(({output_path}) => ({paths: [output_path], missing: 0})))}}};
+ return {...real, api: {...real.api, queue: {...real.api.queue, list: async () => []}, sidecar: {...real.api.sidecar, tessdataInstalled: vi.fn().mockResolvedValue([{code: "eng"}])}, image: {...real.api.image, run: mocks.image}, metadata: {...real.api.metadata, run: mocks.metadata, read: vi.fn(async (paths: string[]) => paths.map(path => ({path, domain: "audio", audio: {title: "Original"}, cover_art: null, raw: []})))}, pdf: {...real.api.pdf, run: mocks.pdf, probe: vi.fn().mockResolvedValue({pages: 3})}, handoff: {...real.api.handoff, resolve: vi.fn(async (sources: {output_path: string}[]) => sources.map(({output_path}) => ({paths: [output_path], missing: 0})))}}};
 });
 function deferred() { let resolve!: (value: string) => void; const promise = new Promise<string>(done => {resolve = done;}); return {promise, resolve}; }
 const page = (tool: "image" | "metadata" | "convert" | "compress") => <MemoryRouter>{tool === "image" ? <ImagePage /> : tool === "metadata" ? <MetadataPage /> : tool === "convert" ? <ConvertPage /> : <CompressPage />}</MemoryRouter>;
-beforeEach(() => { vi.clearAllMocks(); mocks.save.mockResolvedValue("/out.png"); });
-afterEach(cleanup);
+// Tag saves read the shared drafts first; give them storage that works.
+beforeEach(() => { vi.clearAllMocks(); vi.stubGlobal("localStorage", memoryStorage()); mocks.save.mockResolvedValue("/out.png"); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 for (const tool of ["image", "metadata"] as const) {
  it(`${tool} completion after remount removes only submitted files`, async () => {

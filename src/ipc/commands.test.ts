@@ -24,7 +24,8 @@ import {
   pdfSetMetadata,
   pdfSplit,
 } from "./commands";
-import { api } from "./commands";
+import { api, metadataWrite } from "./commands";
+import type { MetadataWriteItem } from "@/types";
 
 it("sends the expected output kind with a local open request", async () => {
   invokeMock.mockClear();
@@ -601,4 +602,19 @@ it("owns portable video track policy before preset IPC", async () => {
   track_policy.audio.kind = "choose_per_file";
   expect(sent).toEqual({ kind: "video", audio: { kind: "choose_per_file" }, subtitles: { kind: "none" } });
   expect(sent).not.toBe(track_policy);
+});
+
+// R14-2: a save this build queues has its own kind, which 0.3.12 refuses
+// before it opens a file, so it can never write it unchecked.
+describe("metadata write wire canary", () => {
+  it("sends a checked save carrying what each file was edited from", () => {
+    const tags = { title: "New", artist: null, album: null, album_artist: null, track: null, disc: null, year: null, genre: null, comment: null, composer: null };
+    const item: MetadataWriteItem = {
+      path: "/music/one.flac",
+      audio: tags,
+      cover_art: { kind: "keep" },
+      expected: { shown: { ...tags, title: "Old" }, stored: [{ group: "Tags", tag: "TrackTitle", value: "Old" }] },
+    };
+    expect(metadataWrite([item], true)).toEqual({ kind: "checked_write", items: [item], backup: true });
+  });
 });
