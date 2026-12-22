@@ -1175,15 +1175,13 @@ mod tests {
 
     #[tokio::test]
     async fn connection_refused_is_classified_transient_network() {
-        // Bind a port, then drop the listener so connecting is refused.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
+        // Port 1 on loopback: reserved, and nothing is listening. A released
+        // ephemeral port could be reused by a parallel test's server.
         let dir = TempDir::new().unwrap();
         let err = download(
             sink(),
             JobId::new(),
-            &req(&format!("http://127.0.0.1:{port}/x.bin"), dir.path()),
+            &req("http://127.0.0.1:1/x.bin", dir.path()),
             JobSignals::new(),
         )
         .await
