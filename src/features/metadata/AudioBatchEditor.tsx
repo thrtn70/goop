@@ -6,6 +6,7 @@ import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
 import type { AudioTags, CoverArtOp, MetadataView, MetadataWriteItem } from "@/types";
 import CoverArtField from "./CoverArtField";
+import SaveSummary from "./SaveSummary";
 import SetAsideNotice, { type KeptText } from "./SetAsideNotice";
 import TagConflictNotice, { type TagConflict } from "./TagConflictNotice";
 import { basename, DraftTooLongNote, TextField } from "./fields";
@@ -72,6 +73,7 @@ function AudioBatchEditor({ views, onDone }: AudioBatchEditorProps) {
 
   const [cover, setCover] = useWorkspaceDraftState<CoverArtOp>("AudioBatchEditor.cover", { kind: "keep" });
   const [backup, setBackup] = useWorkspaceDraftState("AudioBatchEditor.backup", false);
+  const summaryId = useId();
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useTagSaveOutcome("AudioBatchEditor.error");
   const mark = useWorkspaceSubmissionMark();
@@ -307,11 +309,13 @@ function AudioBatchEditor({ views, onDone }: AudioBatchEditorProps) {
         <button
           type="button"
           disabled={blocked}
+          aria-describedby={summaryId}
           onClick={() => void handleApply()}
           className="btn-press rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition duration-fast ease-out enabled:hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? "Saving…" : `Apply to ${views.length} tracks`}
         </button>
+        <SaveSummary id={summaryId} count={views.length} backup={backup} />
         <label className="flex items-center gap-2 text-xs text-fg-muted">
           <input type="checkbox" checked={backup} disabled={busy} onChange={(e) => setBackup(e.target.checked)} />
           Keep .bak backups
