@@ -6,7 +6,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useNavigate } from "react-router-dom";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import DropNote, { skippedNote, useDropNote } from "@/features/convert/DropNote";
 import DropZone from "@/features/convert/DropZone";
+import { fileName } from "@/features/metadata/pathNames";
 import RecognizeResultPane from "@/features/recognize/RecognizeResultPane";
 import {
   isRecognizable,
@@ -23,24 +25,8 @@ import type { ImageOcrOutput } from "@/types";
 // hint; an off-by-a-little mismatch just hides the hint, never breaks.
 const PREVIEW_CHAR_CAP = 100_000;
 
-// Only Windows paths use a backslash as a separator; on macOS it can be part
-// of a file name.
-function basename(p: string): string {
-  const windows = /^[A-Za-z]:[\\/]|^\\\\/.test(p);
-  return (windows ? p.replace(/\\/g, "/") : p).split("/").pop() || p;
-}
-
-const MAX_LISTED_NAMES = 10;
 // handoff_resolve checks at most this many paths per call.
 const CHECK_BATCH = 200;
-
-interface DropNote {
-  /** Distinct per drop, so a repeated note is announced again. */
-  readonly seq: number;
-  readonly title: string;
-  readonly detail?: string;
-  readonly names: readonly string[];
-}
 
 /**
  * Which of these paths are regular files now (a folder named like a PDF is
@@ -124,11 +110,7 @@ function RecognizePage() {
   // Recognize reads one file at a time. A drop of several usable files is
   // refused rather than silently using the first; unusable files are named on
   // the page. Only the newest drop or pick may change the source.
-  const [dropNote, setNote] = useState<DropNote | null>(null);
-  const noteSeq = useRef(0);
-  const setDropNote = useCallback((note: Omit<DropNote, "seq"> | null) => {
-    setNote(note ? { ...note, seq: ++noteSeq.current } : null);
-  }, []);
+  const [dropNote, setDropNote] = useDropNote();
   // Bumped by each drop, pick and Remove: only the newest may change the source.
   const latestAdd = useRef(0);
   useEffect(() => () => { latestAdd.current++; }, []);
@@ -144,7 +126,7 @@ function RecognizePage() {
       return;
     }
     if (request !== latestAdd.current) return;
-    const skipped = paths.filter((path) => !usable.includes(path)).map(basename);
+    const skipped = paths.filter((path) => !usable.includes(path)).map(fileName);
     if (usable.length > 1) {
       setDropNote({
         title: "Choose one PDF or image",
@@ -159,11 +141,7 @@ function RecognizePage() {
     }
     setInput(usable[0]);
     clearRecognizeSession();
-    setDropNote(
-      skipped.length > 0
-        ? { title: `Skipped ${skipped.length} ${skipped.length === 1 ? "file" : "files"} Recognize can't read`, names: skipped }
-        : null,
-    );
+    setDropNote(skippedNote(skipped, "Recognize"));
   }, [setInput, setDropNote]);
 
   const handleBrowse = useCallback(async () => {
@@ -191,7 +169,7 @@ function RecognizePage() {
     const submitted = {input, outputKind, lang};
     const attempt = beginRecognizeSession(submitted);
     const isText = outputKind === "text";
-    const stem = basename(input).replace(/\.[^.]+$/, "");
+    const stem = fileName(input).replace(/\.[^.]+$/, "");
     try {
       const dest = await save({
         defaultPath: isText ? `${stem}.txt` : `${stem}-recognized.pdf`,
@@ -243,30 +221,12 @@ function RecognizePage() {
         </div>
       </DropZone>
 
-      {/* Always mounted so VoiceOver hears each new note. */}
-      <div role="status" aria-label="Dropped files" className="text-xs text-fg-secondary">
-        {dropNote && (
-          <div key={dropNote.seq} className="mt-1 flex flex-col gap-1">
-            <p className="font-medium text-fg">{dropNote.title}</p>
-            {dropNote.detail && <p>{dropNote.detail}</p>}
-            {dropNote.names.length > 0 && (
-              <ul className="flex flex-col gap-0.5">
-                {dropNote.names.slice(0, MAX_LISTED_NAMES).map((name, i) => (
-                  <li key={`${i}:${name}`} className="break-all">{name}</li>
-                ))}
-                {dropNote.names.length > MAX_LISTED_NAMES && (
-                  <li>and {dropNote.names.length - MAX_LISTED_NAMES} more</li>
-                )}
-              </ul>
-            )}
-          </div>
-        )}
-      </div>
+      <DropNote note={dropNote} />
 
       {input && (
         <div className="flex items-center gap-2 rounded-md border border-subtle bg-surface-1 px-3 py-2 text-sm">
           <span className="flex-1 truncate text-fg" title={input}>
-            {basename(input)}
+            {fileName(input)}
           </span>
           <button
             type="button"
