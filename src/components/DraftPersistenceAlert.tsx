@@ -1,5 +1,6 @@
 import {
   draftForgetAvailable,
+  draftRetryShown,
   draftRecoveryAvailable,
   forgetEarlierDrafts,
   recoverSavedDrafts,
@@ -12,6 +13,7 @@ import {
   useDraftRecoveryFailed,
   useDraftReplacementPending,
   useDraftSavedEditsTooLarge,
+  useDraftStaleTags,
   type DraftForgetFailure,
 } from "@/store/workspaceDrafts";
 import { DRAFT_BYTE_LIMIT, DRAFT_ENTRY_LIMIT, type DraftLimitCounts } from "@/store/workspacePersistence";
@@ -20,6 +22,7 @@ const FORGET_FAILURES: Record<DraftForgetFailure, string> = {
   no_backup_room: " Nothing was forgotten: there's no room to back up the saved edits first.",
   failed: " Nothing was forgotten.",
 };
+const STALE_TAGS = " Until then, an older Goop may still show earlier tag edits, including ones dismissed here.";
 const kilobytes = (bytes: number) => `${Math.ceil(bytes / 1024)} KB`;
 
 function overLimit(counts: DraftLimitCounts, earlierEdits: boolean) {
@@ -38,6 +41,7 @@ export default function DraftPersistenceAlert() {
   const recoveryFailed = useDraftRecoveryFailed();
   const autosaveOff = useDraftProtected();
   const replacementPending = useDraftReplacementPending();
+  const staleTags = useDraftStaleTags() && STALE_TAGS;
   // The clicked button goes away when its action leaves it unavailable, refused
   // or not; keep focus in the page.
   const keepFocus = (stillShown: boolean) => { if (!stillShown) document.getElementById("main")?.focus(); };
@@ -51,16 +55,16 @@ export default function DraftPersistenceAlert() {
       ? overLimit(persistence, forgetAvailable)
       : "Unfinished edits from earlier sessions are too large to restore.";
     // With autosave off, edits that later fit are saved only by Try again or recovery.
-    const saveAgain = autosaveOff && persistence.kind === "full" && <> {retry}{recovery}</>;
+    const saveAgain = draftRetryShown(persistence, savedEditsTooLarge, autosaveOff) && <> {retry}{recovery}</>;
     return (
       <div role="alert" className="px-4 py-2 text-sm text-warning">
-        {reason} Your edits still work until you quit.{saveAgain}{forgetAvailable && <> <button onClick={forget} className="underline">Forget edits from earlier sessions</button>{forgetFailure && FORGET_FAILURES[forgetFailure]}</>}
+        {reason} Your edits still work until you quit.{staleTags}{saveAgain}{forgetAvailable && <> <button onClick={forget} className="underline">Forget edits from earlier sessions</button>{forgetFailure && FORGET_FAILURES[forgetFailure]}</>}
       </div>
     );
   }
   return (
     <div role="alert" className="px-4 py-2 text-sm text-warning">
-      Unfinished edits could not be saved for restart. {retry}{recovery}{replacementPending && forgetFailure === "no_backup_room" && " Your edits are kept, but they can't replace the saved edits: there's no room to back up the saved edits first."}
+      Unfinished edits could not be saved for restart.{staleTags} {retry}{recovery}{replacementPending && forgetFailure === "no_backup_room" && " Your edits are kept, but they can't replace the saved edits: there's no room to back up the saved edits first."}
     </div>
   );
 }

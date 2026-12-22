@@ -10,9 +10,13 @@ import {
   loadDraftEntries,
   loadDraftEntriesOutcome,
   persistDraftEntries,
+  readSavedDraftsRaw,
   saveDraftEntries,
   saveDraftEntriesOutcome,
+  TAG_EDIT_STORAGE_KEY,
 } from "../workspacePersistence";
+import { draftTextHash } from "../draftPair";
+import { legacyTagValues } from "../legacyTagDrafts";
 import type { CausalOwner, ResponsivenessRecorder, SpanKind } from "@/performance/responsiveness";
 import { NOOP_RESPONSIVENESS_RECORDER } from "@/performance/responsiveness";
 import { armNextDraftWriteFailure } from "@/performance/responsivenessBootstrap";
@@ -159,12 +163,14 @@ describe("durable editable drafts", () => {
       getItem: storageKey => {
         reads.push(storageKey);
         if (storageKey === DRAFT_STORAGE_KEY) return v2Raw;
+        if (storageKey !== LEGACY_DRAFT_STORAGE_KEY) return null;
         return JSON.stringify({ version: 1, entries: { [key("ImageRotateFlow.degrees")]: { value: "cw90" } } });
       },
       setItem: () => { throw new Error("must not write"); },
     });
     expect(outcome).toEqual({ kind: "protected", reason });
-    expect(reads).toEqual([DRAFT_STORAGE_KEY]);
+    // The tag save is still read: a newer Goop's save there outranks this one.
+    expect(reads).toEqual([DRAFT_STORAGE_KEY, TAG_EDIT_STORAGE_KEY]);
   });
 
   const oversizedEntries = { [key("ImagePage.files")]: { value: ["x".repeat(600 * 1024)] } };
@@ -197,7 +203,7 @@ describe("durable editable drafts", () => {
           rate_control: { kind: "average_bitrate", kbps: 5000 } },
       },
     } });
-    expect(loadDraftEntriesOutcome({ getItem: () => invalid, setItem: () => undefined }))
+    expect(loadDraftEntriesOutcome({ getItem: storageKey => storageKey === DRAFT_STORAGE_KEY ? invalid : null, setItem: () => undefined }))
       .toEqual({ kind: "protected", reason: "malformed" });
   });
 
@@ -205,7 +211,7 @@ describe("durable editable drafts", () => {
     const slot = JSON.stringify(["compress", "source", "/a.jpg", "CompressControls.lastQuality"]);
     const load = (value: unknown) => {
       const raw = JSON.stringify({ version: 2, entries: { [slot]: { value } } });
-      return loadDraftEntriesOutcome({ getItem: () => raw, setItem: () => undefined });
+      return loadDraftEntriesOutcome({ getItem: storageKey => storageKey === DRAFT_STORAGE_KEY ? raw : null, setItem: () => undefined });
     };
     expect(load(63)).toEqual({ kind: "ready", entries: { [slot]: { value: 63 } } });
     expect(load("63")).toEqual({ kind: "protected", reason: "malformed" });
@@ -216,7 +222,7 @@ describe("durable editable drafts", () => {
     const slot = JSON.stringify(["compress", "pdf", "/doc.pdf", "PdfRotateFlow.pages"]);
     const load = (rotation: unknown) => {
       const raw = JSON.stringify({ version: 2, entries: { [slot]: { value: [{ originalPage: 1, deleted: false, rotation }] } } });
-      return loadDraftEntriesOutcome({ getItem: () => raw, setItem: () => { throw new Error("strict v2 load must not write"); } });
+      return loadDraftEntriesOutcome({ getItem: storageKey => storageKey === DRAFT_STORAGE_KEY ? raw : null, setItem: () => { throw new Error("strict v2 load must not write"); } });
     };
     for (const rotation of [null, "cw90", "cw180", "cw270"]) expect(load(rotation).kind).toBe("ready");
     // The old numeric degrees, an unknown turn, and a missing field (JSON drops undefined).
@@ -234,7 +240,7 @@ describe("durable editable drafts", () => {
       setItem: () => undefined,
     });
     expect(outcome).toEqual({ kind: "protected", reason: "read_error" });
-    expect(reads).toEqual([DRAFT_STORAGE_KEY]);
+    expect(reads).toEqual([DRAFT_STORAGE_KEY, TAG_EDIT_STORAGE_KEY]);
   });
 });
 
@@ -675,5 +681,457 @@ describe("video track policy draft persistence", () => {
     const videoTrackPolicyDraft = { source, audio: { kind: "choose" as const, stream_indices: [1] }, subtitles: { kind: "choose" as const, stream_indices: [] } };
     const entries = { [fileKey]: { value: [{ path: "/media/movie.mkv", sourceDir: "/media", target: "mkv", videoOptions: { kind: "copy" }, trackOptions: null, pendingTrackPolicy, videoTrackPolicyDraft }] } };
     expect(decodeDraftEntries(encodeDraftEntries(entries))).toEqual(entries);
+  });
+});
+
+describe("audio tag edit drafts", () => {
+  const solo = (slot: string, path = "/a.flac") => JSON.stringify(["metadata", "source", path, slot]);
+  const batch = (slot: string) => JSON.stringify(["metadata", "batch", "/a.flac", "/b.flac", slot]);
+  const filesKey = JSON.stringify(["metadata", "MetadataPage.files"]);
+  const files = { [filesKey]: { value: ["/a.flac", "/b.flac"] } };
+  type EditMaps = Record<string, { value: Record<string, { value: string; base: string | null }> }>;
+  const edits: EditMaps = {
+    [solo("AudioTagForm.edits")]: { value: { title: { value: "New", base: "Song" }, album_artist: { value: "", base: null } } },
+    [batch("AudioBatchEditor.titleEdits")]: { value: { "/a.flac": { value: "One", base: "" } } },
+    [batch("AudioBatchEditor.trackEdits")]: { value: { "/b.flac": { value: "2", base: null } } },
+  };
+  const envelope = (version: number, entries: Record<string, unknown>) => JSON.stringify({ version, entries });
+  // Edits from a tag save with no record of its shared save: each is checked
+  // against the file again, so no replaced value is known.
+  const unchecked = (maps: EditMaps): EditMaps => Object.fromEntries(Object.entries(maps).map(([slot, entry]) =>
+    [slot, { value: Object.fromEntries(Object.entries(entry.value).map(([field, edit]) => [field, { ...edit, base: null }])) }]));
+
+  // Storage that records which keys each save wrote, in order.
+  function memory(initial: Record<string, string> = {}) {
+    const items = new Map(Object.entries(initial));
+    const writes: string[] = [];
+    let refused: string | null = null;
+    return {
+      items,
+      writes,
+      refuse: (storageKey: string) => { refused = storageKey; },
+      getItem: (storageKey: string) => items.get(storageKey) ?? null,
+      setItem: (storageKey: string, value: string) => {
+        if (storageKey === refused) throw new Error("quota");
+        writes.push(storageKey);
+        items.set(storageKey, value);
+      },
+    };
+  }
+  const stored = (storage: ReturnType<typeof memory>, storageKey: string) =>
+    JSON.parse(storage.items.get(storageKey) ?? "null") as unknown;
+  // The pair a finished tag save keeps: only the shared text now stored.
+  const finishedAt = (storage: ReturnType<typeof memory>) => {
+    const hash = draftTextHash(storage.items.get(DRAFT_STORAGE_KEY) ?? null);
+    return { before: hash, after: hash };
+  };
+
+  it("saves edits apart from the drafts an older version reads, and restores both", () => {
+    const storage = memory();
+    expect(saveDraftEntriesOutcome(storage, { ...files, ...edits })).toEqual({ kind: "ok" });
+    expect(stored(storage, DRAFT_STORAGE_KEY)).toEqual({ version: 2, entries: files });
+    expect(stored(storage, TAG_EDIT_STORAGE_KEY)).toEqual({ version: 1, entries: edits, pair: finishedAt(storage) });
+    expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "ready", entries: { ...files, ...edits } });
+  });
+
+  it("writes the edits before the drafts that may still hold the values they replace, then marks the save finished", () => {
+    const storage = memory();
+    saveDraftEntries(storage, { ...files, ...edits });
+    expect(storage.writes).toEqual([TAG_EDIT_STORAGE_KEY, DRAFT_STORAGE_KEY, TAG_EDIT_STORAGE_KEY]);
+    storage.writes.length = 0;
+    saveDraftEntries(storage, { ...files, ...edits });
+    expect(storage.writes).toEqual([TAG_EDIT_STORAGE_KEY, DRAFT_STORAGE_KEY]);
+  });
+
+  it("does not take an older Goop's rebuild of the replaced text for a save cut halfway", () => {
+    const rotation = { [JSON.stringify(["image", "ImageRotateFlow.degrees"])]: { value: "cw90" } };
+    const older = encodeDraftEntries({ ...files, ...rotation });
+    const storage = memory({ [DRAFT_STORAGE_KEY]: older });
+    expect(saveDraftEntriesOutcome(storage, { ...files, ...edits })).toEqual({ kind: "ok" });
+    storage.items.set(DRAFT_STORAGE_KEY, older);
+    expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "ready", entries: { ...files, ...rotation, ...unchecked(edits) } });
+  });
+
+  it("reports a failed save when the finish mark cannot be written, and still loads the save as complete", () => {
+    const storage = memory();
+    const failing = { ...storage, setItem: (storageKey: string, value: string) => {
+      if (storageKey === TAG_EDIT_STORAGE_KEY && storage.writes.includes(DRAFT_STORAGE_KEY)) throw new Error("quota");
+      storage.setItem(storageKey, value);
+    } };
+    expect(saveDraftEntriesOutcome(failing, { ...files, ...edits })).toEqual({ kind: "write_failed" });
+    expect(storage.writes).toEqual([TAG_EDIT_STORAGE_KEY, DRAFT_STORAGE_KEY]);
+    expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "ready", entries: { ...files, ...edits } });
+  });
+
+  it("keeps an older version's value when the edit replacing it cannot be written", () => {
+    const legacy = envelope(2, { ...files, [solo("AudioTagForm.title")]: { value: "Old title" } });
+    const storage = memory({ [DRAFT_STORAGE_KEY]: legacy });
+    storage.refuse(TAG_EDIT_STORAGE_KEY);
+    expect(saveDraftEntriesOutcome(storage, { ...files, ...edits })).toEqual({ kind: "write_failed" });
+    expect(storage.items.get(DRAFT_STORAGE_KEY)).toBe(legacy);
+    expect(storage.writes).toEqual([]);
+  });
+
+  it("writes no edit storage until an edit exists, and empties it once none is left", () => {
+    const storage = memory();
+    saveDraftEntries(storage, files);
+    expect(storage.items.has(TAG_EDIT_STORAGE_KEY)).toBe(false);
+    saveDraftEntries(storage, { ...files, ...edits });
+    saveDraftEntries(storage, files);
+    expect(stored(storage, TAG_EDIT_STORAGE_KEY)).toEqual({ version: 1, entries: {}, pair: finishedAt(storage) });
+    expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "ready", entries: files });
+  });
+
+  it("records the shared save each tag save goes with, and asks about every edit when a write cut between them left text an older Goop could write again", () => {
+    const before = envelope(2, files);
+    const storage = memory({ [DRAFT_STORAGE_KEY]: before });
+    storage.refuse(DRAFT_STORAGE_KEY);
+    const rotation = { [JSON.stringify(["image", "ImageRotateFlow.degrees"])]: { value: "cw90" } };
+    expect(saveDraftEntriesOutcome(storage, { ...files, ...rotation, ...edits })).toEqual({ kind: "write_failed" });
+    expect(storage.writes).toEqual([TAG_EDIT_STORAGE_KEY]);
+    expect(stored(storage, TAG_EDIT_STORAGE_KEY)).toEqual({
+      version: 1,
+      entries: edits,
+      pair: { before: draftTextHash(before), after: draftTextHash(encodeDraftEntries({ ...files, ...rotation }) + "\n") },
+    });
+    // Goop 0.3.12 writes exactly this text again after a Clear, so the cut write
+    // and that visit look the same: every edit is kept and asked about.
+    expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "ready", entries: { ...files, ...unchecked(edits) } });
+  });
+
+  it("keeps every edit's file value after a write cut between the saves while there is still no shared save", () => {
+    const storage = memory();
+    storage.refuse(DRAFT_STORAGE_KEY);
+    expect(saveDraftEntriesOutcome(storage, { ...files, ...edits })).toEqual({ kind: "write_failed" });
+    expect(stored(storage, TAG_EDIT_STORAGE_KEY)).toMatchObject({ pair: { before: "-" } });
+    // No older Goop removes the shared save, so only the cut write leaves it missing.
+    expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "ready", entries: edits });
+  });
+
+  it("records absorbed values only until the shared write succeeds", () => {
+    const legacyTitle = solo("AudioTagForm.title");
+    const titles = batch("AudioBatchEditor.titles");
+    const older = { [legacyTitle]: { value: "Old title" }, [titles]: { value: { "/a.flac": "Old one" } } };
+    const storage = memory({ [DRAFT_STORAGE_KEY]: envelope(2, { ...files, ...older }) });
+    const original = storage.setItem;
+    let first: unknown;
+    storage.setItem = (key, value) => {
+      if (!storage.writes.length) first = JSON.parse(value);
+      original(key, value);
+    };
+    expect(saveDraftEntriesOutcome(storage, { ...files, ...edits })).toEqual({ kind: "ok" });
+    expect(first).toMatchObject({ absorbed: legacyTagValues(older) });
+    expect(Object.keys(legacyTagValues(older))).toHaveLength(2);
+    expect(storage.items.get(DRAFT_STORAGE_KEY)).not.toContain("AudioTagForm.title");
+    expect(stored(storage, TAG_EDIT_STORAGE_KEY)).not.toHaveProperty("absorbed");
+  });
+
+  it("starts a tag save to record older values even before any edit exists", () => {
+    const older = { [solo("AudioTagForm.title")]: { value: "Old title" } };
+    const storage = memory({ [DRAFT_STORAGE_KEY]: envelope(2, { ...files, ...older }) });
+    saveDraftEntries(storage, files);
+    expect(storage.writes).toEqual([TAG_EDIT_STORAGE_KEY, DRAFT_STORAGE_KEY, TAG_EDIT_STORAGE_KEY]);
+    expect(stored(storage, TAG_EDIT_STORAGE_KEY)).toEqual({ version: 1, entries: {}, pair: finishedAt(storage) });
+  });
+
+  it("writes nothing when the shared save cannot be read first", () => {
+    const storage = memory({ [DRAFT_STORAGE_KEY]: envelope(2, files) });
+    const failing = { ...storage, getItem: (storageKey: string) => {
+      if (storageKey === DRAFT_STORAGE_KEY) throw new Error("storage unavailable");
+      return storage.getItem(storageKey);
+    } };
+    expect(saveDraftEntriesOutcome(failing, { ...files, ...edits })).toEqual({ kind: "write_failed" });
+    expect(storage.writes).toEqual([]);
+  });
+
+  describe("at the size limit", () => {
+    const smallEdits = { [solo("AudioTagForm.edits")]: { value: { title: { value: "New", base: "Song" } } } };
+    const older = { [solo("AudioTagForm.title")]: { value: "Old title" } };
+    const pairText = (entries: Record<string, unknown>) =>
+      JSON.stringify({ version: 1, entries, pair: { before: draftTextHash(""), after: draftTextHash("") } });
+    // Shared drafts whose saved text is exactly `chars` long.
+    function sharedOfLength(chars: number) {
+      const imageFiles = JSON.stringify(["image", "ImagePage.files"]);
+      const at = (paths: string[]) => ({ [imageFiles]: { value: paths } });
+      // Each 2,000-character path adds itself, two quotes and a comma. The last
+      // path takes the 2,000 to 4,003 left, under the 4,096 a stored path may hold.
+      const count = Math.floor((chars - encodeDraftEntries(at([])).length - 2_000) / 2_003);
+      const paths = Array.from({ length: count }, (_, i) => `/${String(i).padStart(4, "0")}-${"x".repeat(1_990)}.png`);
+      const tail = chars - encodeDraftEntries(at([...paths, "/"])).length;
+      const entries = at([...paths, `/${"y".repeat(tail)}`]);
+      expect(encodeDraftEntries(entries).length).toBe(chars);
+      return entries;
+    }
+
+    // The record of the older values the save retires, as the tag save writes it.
+    const absorbedBytes = `,"absorbed":${JSON.stringify(legacyTagValues(older))}`.length;
+
+    it("writes nothing and reports full when the pair fits exactly but the older values' record does not", () => {
+      const before = envelope(2, older);
+      const storage = memory({ [DRAFT_STORAGE_KEY]: before });
+      const shared = sharedOfLength(DRAFT_BYTE_LIMIT - pairText(smallEdits).length - 1);
+      // Without the record, the shared text and the pair come to exactly 524,288 bytes.
+      expect(encodeDraftEntries(shared).length + 1 + pairText(smallEdits).length).toBe(524_288);
+      expect(saveDraftEntriesOutcome(storage, { ...shared, ...smallEdits }))
+        .toEqual({ kind: "full", entries: 2, bytes: DRAFT_BYTE_LIMIT + absorbedBytes });
+      expect(storage.writes).toEqual([]);
+      expect(storage.items.get(DRAFT_STORAGE_KEY)).toBe(before);
+    });
+
+    it("never keeps an edit without the record of an older value it retired once the shared write fails", () => {
+      const shared = sharedOfLength(DRAFT_BYTE_LIMIT - pairText(smallEdits).length - 1);
+      const before = envelope(2, { ...shared, ...older });
+      const storage = memory({ [DRAFT_STORAGE_KEY]: before });
+      const loaded = loadDraftEntriesOutcome(storage);
+      storage.refuse(DRAFT_STORAGE_KEY);
+      // The user dismissed the older title, so only their own edit is left.
+      expect(saveDraftEntriesOutcome(storage, { ...shared, ...smallEdits })).toMatchObject({ kind: "full" });
+      expect(loadDraftEntriesOutcome(storage)).toEqual(loaded);
+      expect(storage.writes).toEqual([]);
+    });
+
+    it("saves the edit and the record together when the record fits", () => {
+      const storage = memory({ [DRAFT_STORAGE_KEY]: envelope(2, older) });
+      const shared = sharedOfLength(DRAFT_BYTE_LIMIT - pairText(smallEdits).length - 1 - absorbedBytes);
+      storage.refuse(DRAFT_STORAGE_KEY);
+      expect(saveDraftEntriesOutcome(storage, { ...shared, ...smallEdits })).toEqual({ kind: "write_failed" });
+      expect(stored(storage, TAG_EDIT_STORAGE_KEY)).toMatchObject({ entries: smallEdits, absorbed: legacyTagValues(older) });
+      // The shared save still holds the older slot, so the load owes the same save again
+      // and sets the older title aside: the record says it was taken in, and no edit holds it.
+      expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "save_pending", entries: {
+        [solo("AudioTagForm.edits")]: { value: { title: { value: "New", base: null } } },
+        [solo("AudioTagForm.setAside")]: { value: { title: ["Old title"] } },
+      } });
+    });
+
+    it("counts the final pair size even when the shared key is absent", () => {
+      const storage = memory();
+      const shared = sharedOfLength(DRAFT_BYTE_LIMIT - pairText(smallEdits).length - 1 + 1);
+      expect(saveDraftEntriesOutcome(storage, { ...shared, ...smallEdits }))
+        .toEqual({ kind: "full", entries: 2, bytes: DRAFT_BYTE_LIMIT + 1 });
+      expect(storage.writes).toEqual([]);
+    });
+
+    it("writes nothing and reports full when the pair itself would not fit", () => {
+      const before = envelope(2, files);
+      const storage = memory({ [DRAFT_STORAGE_KEY]: before });
+      const shared = sharedOfLength(DRAFT_BYTE_LIMIT - pairText(smallEdits).length - 1 + 1);
+      expect(saveDraftEntriesOutcome(storage, { ...shared, ...smallEdits }))
+        .toEqual({ kind: "full", entries: 2, bytes: DRAFT_BYTE_LIMIT + 1 });
+      expect(storage.writes).toEqual([]);
+      expect(storage.items.get(DRAFT_STORAGE_KEY)).toBe(before);
+    });
+  });
+
+  it("restores edits saved without any other draft", () => {
+    const storage = memory({ [TAG_EDIT_STORAGE_KEY]: envelope(1, edits) });
+    expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "ready", entries: unchecked(edits) });
+  });
+
+  it("moves an older version's drafts forward alongside saved edits", () => {
+    const rotation = { [JSON.stringify(["image", "source", "/a.png", "ImageRotateFlow.degrees"])]: { value: "cw90" } };
+    const storage = memory({ [LEGACY_DRAFT_STORAGE_KEY]: envelope(1, rotation), [TAG_EDIT_STORAGE_KEY]: envelope(1, edits) });
+    expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "ready", entries: { ...rotation, ...unchecked(edits) } });
+    expect(stored(storage, DRAFT_STORAGE_KEY)).toEqual({ version: 2, entries: rotation });
+  });
+
+  it("keeps no entry for an edit map left empty", () => {
+    expect(admitDraftEntries({ [solo("AudioTagForm.edits")]: { value: {} } })).toEqual({ admitted: {}, skipped: [] });
+  });
+
+  it("keeps the edits that fit when one value is too long to keep", () => {
+    const key = solo("AudioTagForm.edits");
+    const value = { title: { value: "Kept", base: "" }, comment: { value: "x".repeat(65_537), base: "" } };
+    expect(admitDraftEntries({ [key]: { value } })).toEqual({ admitted: { [key]: { value: { title: { value: "Kept", base: "" } } } }, skipped: [] });
+  });
+
+  it("forgets a very long replaced value instead of keeping it", () => {
+    const key = solo("AudioTagForm.edits");
+    const value = { comment: { value: "", base: "y".repeat(4_097) } };
+    expect(admitDraftEntries({ [key]: { value } }).admitted).toEqual({ [key]: { value: { comment: { value: "", base: null } } } });
+  });
+
+  it.each([
+    ["malformed", "{"],
+    ["future", envelope(2, {})],
+    ["malformed", envelope(1, { [solo("AudioTagForm.edits")]: { value: { title: "New" } } })],
+    ["malformed", envelope(1, files)],
+    ["oversized", envelope(1, { pad: "x".repeat(DRAFT_BYTE_LIMIT) })],
+  ] as const)("protects every draft when saved edits are %s", (reason, side) => {
+    const storage = memory({ [DRAFT_STORAGE_KEY]: envelope(2, files), [TAG_EDIT_STORAGE_KEY]: side });
+    expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "protected", reason });
+  });
+
+  it("protects drafts that hold edits where an older version reads them", () => {
+    const storage = memory({ [DRAFT_STORAGE_KEY]: envelope(2, { ...files, ...edits }) });
+    expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "protected", reason: "malformed" });
+  });
+
+  it("applies the entry limit to edits and other drafts together", () => {
+    const soloEdits = Object.fromEntries(Array.from({ length: 300 }, (_, i) =>
+      [solo("AudioTagForm.edits", `/a-${i}.flac`), { value: { title: { value: "T", base: "" } } }]));
+    const rotations = Object.fromEntries(Object.entries(overEntryLimit).slice(0, 201));
+    expect(saveDraftEntriesOutcome(memory(), { ...soloEdits, ...rotations })).toMatchObject({ kind: "full", entries: 501 });
+  });
+
+  it("restores drafts older versions saved under the full-value slots as edits to check against the file", () => {
+    const entries = {
+      [solo("AudioTagForm.title")]: { value: "Old title" },
+      [batch("AudioBatchEditor.titles")]: { value: { "/a.flac": "One", "/b.flac": "Two" } },
+    };
+    expect(loadDraftEntriesOutcome(memory({ [DRAFT_STORAGE_KEY]: envelope(2, entries) }))).toEqual({ kind: "ready", entries: {
+      [solo("AudioTagForm.edits")]: { value: { title: { value: "Old title", base: null } } },
+      [batch("AudioBatchEditor.titleEdits")]: { value: { "/a.flac": { value: "One", base: null }, "/b.flac": { value: "Two", base: null } } },
+    } });
+  });
+
+  describe("older values a load takes in", () => {
+    const older = { [solo("AudioTagForm.title")]: { value: "Old title" } };
+    const taken = { [solo("AudioTagForm.edits")]: { value: { title: { value: "Old title", base: null } } } };
+
+    it("are saved at once, so a later older session cannot replace the only copy", () => {
+      const storage = memory({ [DRAFT_STORAGE_KEY]: envelope(2, { ...files, ...older }) });
+      const outcome = loadDraftEntriesOutcome(storage);
+      expect(outcome).toEqual({ kind: "ready", entries: { ...files, ...taken } });
+      expect(stored(storage, DRAFT_STORAGE_KEY)).toEqual({ version: 2, entries: files });
+      expect(stored(storage, TAG_EDIT_STORAGE_KEY)).toEqual({ version: 1, entries: taken, pair: finishedAt(storage) });
+      storage.writes.length = 0;
+      expect(loadDraftEntriesOutcome(storage)).toEqual(outcome);
+      expect(storage.writes).toEqual([]);
+    });
+
+    it("stay in memory as an unsaved change when that save is refused, and storage keeps the older text", () => {
+      const legacy = envelope(2, { ...files, ...older });
+      const storage = memory({ [DRAFT_STORAGE_KEY]: legacy });
+      storage.refuse(TAG_EDIT_STORAGE_KEY);
+      expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "save_pending", entries: { ...files, ...taken } });
+      expect(storage.items.get(DRAFT_STORAGE_KEY)).toBe(legacy);
+      expect(storage.writes).toEqual([]);
+    });
+
+    it("are saved again until the shared save holds no older slot, then not again", () => {
+      const storage = memory({ [DRAFT_STORAGE_KEY]: envelope(2, { ...files, ...older }) });
+      storage.refuse(DRAFT_STORAGE_KEY);
+      expect(saveDraftEntriesOutcome(storage, files)).toEqual({ kind: "write_failed" });
+      storage.refuse("");
+      storage.writes.length = 0;
+      expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "ready", entries: {
+        ...files, [solo("AudioTagForm.setAside")]: { value: { title: ["Old title"] } },
+      } });
+      expect(storage.writes).toEqual([TAG_EDIT_STORAGE_KEY, DRAFT_STORAGE_KEY, TAG_EDIT_STORAGE_KEY]);
+      expect(stored(storage, DRAFT_STORAGE_KEY)).toEqual({ version: 2, entries: files });
+      storage.writes.length = 0;
+      expect(loadDraftEntriesOutcome(storage)).toMatchObject({ kind: "ready" });
+      expect(storage.writes).toEqual([]);
+    });
+  });
+
+  it("drops an edit of another shape or for a field the form does not have, and keeps its neighbours", () => {
+    const genre = { genre: { value: "Disco", base: "" } };
+    const two = { "/b.flac": { value: "Two", base: "" } };
+    for (const [slot, value, kept] of [
+      [solo("AudioTagForm.edits"), { title: "New", ...genre }, genre],
+      [solo("AudioTagForm.edits"), { title: { value: "New", base: 1 }, ...genre }, genre],
+      [solo("AudioTagForm.edits"), { titles: { value: "New", base: "" }, ...genre }, genre],
+      [batch("AudioBatchEditor.titleEdits"), { "/a.flac": { value: "One" }, ...two }, two],
+      [batch("AudioBatchEditor.titleEdits"), { "": { value: "One", base: "" }, ...two }, two],
+    ] as const) {
+      expect(admitDraftEntries({ [slot]: { value } })).toEqual({ admitted: { [slot]: { value: kept } }, skipped: [] });
+    }
+  });
+
+  it("keeps no entry once every edit is dropped, and refuses a value that is not a record", () => {
+    expect(admitDraftEntries({ [solo("AudioTagForm.edits")]: { value: { title: "New" } } })).toEqual({ admitted: {}, skipped: [] });
+    const tracks = batch("AudioBatchEditor.trackEdits");
+    for (const value of [["2"], "2", 2, null]) {
+      expect(admitDraftEntries({ [tracks]: { value } })).toEqual({ admitted: {}, skipped: [tracks] });
+    }
+  });
+
+  describe("a stored record a draft can't keep", () => {
+    const many = (count: number) => Array.from({ length: count }, (_, index) => ({ tag: "TrackArtist", value: `A${index}` }));
+
+    it("is left out, and every edit is still saved", () => {
+      const key = solo("AudioTagForm.edits");
+      const value = { artist: { value: "B", base: "A0", stored: many(65) }, genre: { value: "Disco", base: "" } };
+      expect(admitDraftEntries({ [key]: { value } })).toEqual({
+        admitted: { [key]: { value: { artist: { value: "B", base: null }, genre: { value: "Disco", base: "" } } } }, skipped: [],
+      });
+    });
+
+    it("is left out when one item is longer than a draft reads, with the long replaced value", () => {
+      const key = solo("AudioTagForm.edits");
+      const long = "x".repeat(65_537);
+      const value = { comment: { value: "Short", base: long, stored: [{ tag: "Comment", value: long }] }, genre: { value: "Disco", base: "" } };
+      expect(admitDraftEntries({ [key]: { value } })).toEqual({
+        admitted: { [key]: { value: { comment: { value: "Short", base: null }, genre: { value: "Disco", base: "" } } } }, skipped: [],
+      });
+    });
+
+    it("leaves every row's edit in an album save", () => {
+      const key = batch("AudioBatchEditor.titleEdits");
+      const value = { "/a.flac": { value: "One", base: "A0", stored: many(65) }, "/b.flac": { value: "Two", base: "" } };
+      expect(admitDraftEntries({ [key]: { value } })).toEqual({
+        admitted: { [key]: { value: { "/a.flac": { value: "One", base: null }, "/b.flac": { value: "Two", base: "" } } } }, skipped: [],
+      });
+    });
+
+    it("is kept at the items a draft reads, and the save reads back", () => {
+      const key = solo("AudioTagForm.edits");
+      const value = { artist: { value: "B", base: "A0", stored: many(64) } };
+      const storage = memory();
+      expect(saveDraftEntriesOutcome(storage, { ...files, [key]: { value } })).toEqual({ kind: "ok" });
+      expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "ready", entries: { ...files, [key]: { value } } });
+    });
+  });
+
+  describe("set-aside older values", () => {
+    const soloAside = solo("AudioTagForm.setAside");
+    const titlesAside = batch("AudioBatchEditor.titlesSetAside");
+
+    it("refuses lists of another shape or for a field the form does not have", () => {
+      for (const [slot, value] of [
+        [soloAside, { title: "Old" }],
+        [soloAside, { title: ["Old", "Old"] }],
+        [soloAside, { titles: ["Old"] }],
+        [titlesAside, { "": ["One"] }],
+        [batch("AudioBatchEditor.tracksSetAside"), ["2"]],
+      ] as const) {
+        expect(admitDraftEntries({ [slot]: { value } }).skipped).toEqual([slot]);
+      }
+    });
+
+    it("keeps no empty list, and no entry once every list is empty", () => {
+      expect(admitDraftEntries({ [soloAside]: { value: { title: [], artist: ["Band"] } }, [titlesAside]: { value: { "/a.flac": [] } } }))
+        .toEqual({ admitted: { [soloAside]: { value: { artist: ["Band"] } } }, skipped: [] });
+    });
+
+    it("are saved in the tag save, never where an older Goop reads, and read back", () => {
+      const lists = { [soloAside]: { value: { title: ["Old"] } }, [titlesAside]: { value: { "/a.flac": ["One"] } } };
+      const storage = memory({ [DRAFT_STORAGE_KEY]: envelope(2, files) });
+      expect(saveDraftEntriesOutcome(storage, { ...files, ...lists })).toMatchObject({ kind: "ok" });
+      expect(stored(storage, DRAFT_STORAGE_KEY)).toEqual({ version: 2, entries: files });
+      expect(stored(storage, TAG_EDIT_STORAGE_KEY)).toMatchObject({ entries: lists });
+      expect(loadDraftEntriesOutcome(storage)).toEqual({ kind: "ready", entries: { ...files, ...lists } });
+    });
+  });
+
+  describe("the saved copy recovery and Forget back up", () => {
+    it("is the stored drafts alone while no edit is saved", () => {
+      const main = envelope(2, files);
+      expect(readSavedDraftsRaw(memory({ [DRAFT_STORAGE_KEY]: main }))).toBe(main);
+      const legacy = envelope(1, files);
+      expect(readSavedDraftsRaw(memory({ [LEGACY_DRAFT_STORAGE_KEY]: legacy }))).toBe(legacy);
+      expect(readSavedDraftsRaw(memory())).toBeNull();
+    });
+
+    it("holds both parts once edits are saved, and recovery reads what it can of each", () => {
+      const main = envelope(2, files);
+      const good = { [solo("AudioTagForm.edits")]: edits[solo("AudioTagForm.edits")] };
+      const side = envelope(1, { ...good, [solo("AudioTagForm.edits", "/b.flac")]: { value: { title: "Bad" } } });
+      const raw = readSavedDraftsRaw(memory({ [DRAFT_STORAGE_KEY]: main, [TAG_EDIT_STORAGE_KEY]: side }));
+      expect(JSON.parse(raw ?? "null")).toEqual({ parts: { [DRAFT_STORAGE_KEY]: main, [TAG_EDIT_STORAGE_KEY]: side } });
+      expect(decodeDraftEntries(raw ?? "")).toEqual({ ...files, ...unchecked(good) });
+    });
   });
 });

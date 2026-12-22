@@ -320,17 +320,18 @@ describe("a full unfinished-edits store", () => {
     expect(document.activeElement?.id).toBe("main");
   });
 
-  it("keeps Recover and Try again when recovered edits are over the limit, and saves once they fit", async () => {
+  it("keeps Recover and Try again when recovered edits are over the limit, and saves by itself once they fit", async () => {
     const { values, draft, strictLoad } = await boot({ [V2]: "{" }, { slot: "ImagePage.files", initial: largeFiles });
     fireEvent.click(await screen.findByRole("button", { name: RECOVER }));
 
     expect(screen.getByRole("alert").textContent).toContain(SESSION_TOO_LARGE);
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: RECOVER })).toBeTruthy();
     expect(values.get(`${BACKUP}.0`)).toBe("{");
     expect(values.get(V2)).toBe("{");
 
+    // Recovered edits are this session's own now: the next edit saves them.
     act(() => draft.result.current[1](["/small.png"]));
-    fireEvent.click(screen.getByRole("button", { name: RECOVER }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 
     expect(strictLoad()).toEqual({ kind: "ready", entries: { [files]: { value: ["/small.png"] } } });

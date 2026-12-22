@@ -329,6 +329,22 @@ function currentFilter(h: HistoryState): HistoryFilter {
  */
 let versionsInFlight: Promise<AppVersionInfo> | null = null;
 
+const tagEvents = new WeakMap<Job, number>();
+
+function queueSnapshot(state: AppStoreState, jobs: Job[], generation: number) {
+  if (generation < state.queueSnapshotGeneration) return {};
+  const newer = state.jobs.filter(job => (tagEvents.get(job) ?? -1) >= generation);
+  if (newer.length === 0) return { jobs, queueSnapshotGeneration: generation };
+  const updates = new Map(newer.map(job => [jobIdKey(job.id), job]));
+  const merged = jobs.map(job => {
+    const key = jobIdKey(job.id);
+    const updated = updates.get(key);
+    updates.delete(key);
+    return updated ?? job;
+  });
+  return { jobs: [...merged, ...updates.values()], queueSnapshotGeneration: generation };
+}
+
 export const useAppStore = create<AppStoreState>((set, get) => ({
   settings: null,
   jobs: [],
@@ -354,13 +370,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       api.settings.get(),
       api.queue.list(),
     ]);
-    set(state => generation >= state.queueSnapshotGeneration ? { settings, jobs, queueSnapshotGeneration: generation } : {settings});
+    set(state => ({ settings, ...queueSnapshot(state, jobs, generation) }));
   },
   async refreshJobs() {
     const generation = get().queueRequestGeneration + 1;
     set({queueRequestGeneration: generation});
     const jobs = await api.queue.list();
-    set(state => generation >= state.queueSnapshotGeneration ? { jobs, queueSnapshotGeneration: generation } : {});
+    set(state => queueSnapshot(state, jobs, generation));
   },
   applyProgress(e) {
     const key = jobIdKey(e.job_id);
@@ -400,6 +416,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         state: e.state,
         result: e.result ?? next[idx].result,
       };
+      if (next[idx].kind === "metadata") tagEvents.set(next[idx], s.queueRequestGeneration);
       const progressById = { ...s.progressById };
       if (e.state === "queued" && !progressById[targetKey]?.stage.startsWith("waiting on TorBox")) {
         delete progressById[targetKey];

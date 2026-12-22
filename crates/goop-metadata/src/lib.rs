@@ -11,6 +11,7 @@
 //! are crash-safe and in-place (see `write`).
 
 pub mod audio;
+pub mod identity;
 pub mod image;
 pub mod pdf;
 pub mod video;
@@ -37,13 +38,27 @@ pub enum MetadataError {
     InvalidValue(String),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
+    /// The file no longer holds the tags the edit started from, so the save
+    /// would replace newer tags. Written for the person reading the queue row.
+    #[error("The tags in {file} changed after you opened it, so Goop didn't save over them. Open it again and redo your edit.")]
+    Changed { file: String },
+    /// The job was cancelled before this file was written.
+    #[error("cancelled")]
+    Cancelled,
 }
 
 impl From<MetadataError> for GoopError {
     fn from(e: MetadataError) -> Self {
-        // Match goop-pdf's convention: domain errors surface through the
-        // queue's error channel and reach the user via `user_message`.
-        GoopError::Queue(e.to_string())
+        match e {
+            // A refusal is already written for the person reading the queue
+            // row; `InvalidRequest` shows it without a prefix.
+            MetadataError::Changed { .. } => GoopError::InvalidRequest(e.to_string()),
+            // The scheduler records a cancelled job as Cancelled, not failed.
+            MetadataError::Cancelled => GoopError::Cancelled,
+            // Match goop-pdf's convention: domain errors surface through the
+            // queue's error channel and reach the user via `user_message`.
+            other => GoopError::Queue(other.to_string()),
+        }
     }
 }
 
@@ -133,14 +148,43 @@ pub async fn read(resolver: &BinaryResolver, paths: &[String]) -> Vec<MetadataVi
     out
 }
 
+/// Checks every item of a batch against its file before any is written, so a
+/// batch whose file changed writes nothing. Each write checks again.
+/// Items without `expected`, and other domains, are left to the write.
+pub fn check_items(items: &[MetadataWriteItem]) -> Result<(), MetadataError> {
+    for item in items {
+        let path = Path::new(&item.path);
+        let Some(expected) = &item.expected else {
+            continue;
+        };
+        if MetadataDomain::detect(path) != MetadataDomain::Audio {
+            continue;
+        }
+        write::ensure_file(path)?;
+        write::ensure_unchanged(path, path, &item.audio, expected)?;
+    }
+    Ok(())
+}
+
 /// Apply one file's metadata write in place (crash-safe). Audio is the only
-/// writable domain in v1; other domains return `Unsupported`.
-pub fn write_item(item: &MetadataWriteItem, backup: bool) -> Result<(), MetadataError> {
+/// writable domain in v1; other domains return `Unsupported`. `cancelled` is
+/// asked once the writer holds its lock, so a save cancelled while it waited
+/// for another one ends without touching the file.
+pub fn write_item(
+    item: &MetadataWriteItem,
+    backup: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), MetadataError> {
     let path = Path::new(&item.path);
     match MetadataDomain::detect(path) {
-        MetadataDomain::Audio => {
-            write::write_audio_in_place(path, &item.audio, &item.cover_art, backup)
-        }
+        MetadataDomain::Audio => write::write_audio_in_place(
+            path,
+            &item.audio,
+            item.expected.as_ref(),
+            &item.cover_art,
+            backup,
+            cancelled,
+        ),
         other => Err(MetadataError::Unsupported(format!(
             "{other:?} metadata writing is not supported yet"
         ))),

@@ -248,7 +248,10 @@ it("blocks autosave, Retry writes and ordinary reset after an unreadable v2 init
   act(() => drafts.resetWorkspaceDrafts());
   expect(writes).toEqual([]);
   expect(failed.result.current).toBe(true);
-  expect(reads).toEqual(["goop.workspace-drafts.v2", "goop.workspace-drafts.v2"]);
+  // Load and Retry each read both saves; the stale tag check reads only the
+  // shared one. None looks past the refused save to the older key.
+  expect(reads.filter(key => key === "goop.workspace-drafts.tag-edits.v1")).toHaveLength(2);
+  expect(new Set(reads)).toEqual(new Set(["goop.workspace-drafts.v2", "goop.workspace-drafts.tag-edits.v1"]));
 });
 
 it.each([
@@ -580,4 +583,34 @@ it("keeps a failed migration pending when its retained v1 disappears before Retr
   expect(failed.result.current).toBe(true);
   expect(values.has(v2Key)).toBe(false);
   expect(writes).toHaveLength(1);
+});
+
+it("recovers the readable edits when only the saved edits are damaged, backing up both parts", async () => {
+  const keys = await import("../draftStorageKeys");
+  const filesKey = JSON.stringify(["metadata", "MetadataPage.files"]);
+  const editKey = (path: string) => JSON.stringify(["metadata", "source", path, "AudioTagForm.edits"]);
+  const files = { [filesKey]: { value: ["/a.flac"] } };
+  const good = { [editKey("/a.flac")]: { value: { title: { value: "New", base: "" } } } };
+  const main = JSON.stringify({ version: 2, entries: files });
+  const side = JSON.stringify({ version: 1, entries: { ...good, [editKey("/b.flac")]: { value: { title: "Bad" } } } });
+  const values = new Map([[keys.DRAFT_STORAGE_KEY, main], [keys.TAG_EDIT_STORAGE_KEY, side]]);
+  const storage = {
+    getItem: (storageKey: string) => values.get(storageKey) ?? null,
+    setItem: (storageKey: string, value: string) => { values.set(storageKey, value); },
+  };
+  vi.stubGlobal("localStorage", storage);
+  vi.resetModules();
+  const drafts = await import("../workspaceDrafts");
+  const persistence = await import("../workspacePersistence");
+  const available = renderHook(() => drafts.useDraftRecoveryAvailable());
+  expect(available.result.current).toBe(true);
+
+  let recovered = false;
+  act(() => { recovered = drafts.recoverSavedDrafts(); });
+  expect(recovered).toBe(true);
+  expect(JSON.parse(values.get(`${keys.DRAFT_BACKUP_KEY}.0`) ?? "null"))
+    .toEqual({ parts: { [keys.DRAFT_STORAGE_KEY]: main, [keys.TAG_EDIT_STORAGE_KEY]: side } });
+  // The damaged save had no record of its shared save, so the edit it keeps is checked against the file again.
+  const unchecked = { [editKey("/a.flac")]: { value: { title: { value: "New", base: null } } } };
+  expect(persistence.loadDraftEntriesOutcome(storage)).toEqual({ kind: "ready", entries: { ...files, ...unchecked } });
 });

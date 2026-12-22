@@ -1,6 +1,7 @@
 import { resetExtractSession } from "@/store/extractSession";
 beforeEach(resetExtractSession);
 import { afterEach, beforeEach, expect } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { resetWorkspaceDrafts, subscribeWorkspaceDraftEntries } from "@/store/workspaceDrafts";
 import { admitDraftEntries } from "@/store/workspacePersistence";
 beforeEach(resetWorkspaceDrafts);
@@ -16,6 +17,18 @@ subscribeWorkspaceDraftEntries(entries => {
 });
 beforeEach(() => { refusedDrafts.clear(); });
 afterEach(() => { expect([...refusedDrafts], "drafts a strict restart would refuse").toEqual([]); });
+
+// The backend's file identity check: equal paths are one file, any other pair
+// two. Every other command still fails, as with no backend at all. Tests about
+// two spellings of one file set their own answers.
+beforeEach(() => {
+  mockIPC((cmd, args) => {
+    if (cmd !== "metadata_same_files") throw new Error(`No backend in tests for ${cmd}`);
+    const { targets, candidates } = args as { targets: string[]; candidates: string[] };
+    return candidates.map(path => targets.includes(path) ? "same" : "none");
+  });
+});
+afterEach(clearMocks);
 
 // Vitest jsdom environment setup. Polyfills the few browser APIs that
 // jsdom doesn't ship and our component dependencies require.

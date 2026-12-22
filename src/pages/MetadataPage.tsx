@@ -1,4 +1,4 @@
-import { forgetWorkspaceSource } from "@/store/workspaceDrafts";
+import { forgetWorkspaceSource, retireWorkspaceSource } from "@/store/workspaceDrafts";
 import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
 import { useCallback } from "react";
@@ -64,15 +64,28 @@ function MetadataPage() {
     }
   }, [addPaths, enqueueToast]);
 
-  const handleRemove = useCallback((path: string) => {
-    forgetWorkspaceSource("metadata", path);
-    setFiles((prev) => prev.filter((f) => f !== path));
+  // Drops the given files from the list. Files added since (including after a
+  // remount) are kept.
+  const dropFiles = useCallback((paths: readonly string[]) => {
+    const gone = new Set(paths);
+    setFiles((current) => current.filter((path) => !gone.has(path)));
   }, [setFiles]);
 
-  const handleDone = useCallback(() => {
-    files.forEach(path => forgetWorkspaceSource("metadata", path));
-    setFiles(current => current.filter(path => !files.includes(path)));
-  }, [files, setFiles]);
+  // Remove and Clear also discard the files' unsent edits.
+  const removeFiles = useCallback((paths: readonly string[]) => {
+    paths.forEach((path) => forgetWorkspaceSource("metadata", path));
+    dropFiles(paths);
+  }, [dropFiles]);
+
+  // A queued save has already cleared the form it sent. Other forms covering
+  // a saved file keep their unsent edits; only untouched defaults go.
+  const finishFiles = useCallback((saved: readonly string[]) => {
+    saved.forEach((path) => retireWorkspaceSource("metadata", path));
+    dropFiles(saved);
+  }, [dropFiles]);
+
+  const handleRemove = useCallback((path: string) => removeFiles([path]), [removeFiles]);
+  const handleClear = useCallback(() => removeFiles(files), [files, removeFiles]);
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4 p-6">
@@ -108,7 +121,7 @@ function MetadataPage() {
             </span>
             <button
               type="button"
-              onClick={handleDone}
+              onClick={handleClear}
               className="btn-press rounded px-2 py-1 text-xs text-fg-muted hover:text-fg"
             >
               Clear
@@ -135,7 +148,9 @@ function MetadataPage() {
             ))}
           </ul>
 
-          <MetadataEditorFlow files={files} onDone={handleDone} />
+          {/* Saving tags drops only the saved audio files; image, video and
+              PDF viewers stay loaded. */}
+          <MetadataEditorFlow files={files} onDone={finishFiles} />
         </>
       )}
     </div>

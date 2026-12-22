@@ -12,11 +12,12 @@ interface CoverArtFieldProps {
   onChange: (op: CoverArtOp) => void;
   /** When editing multiple files at once, the controls apply to all. */
   batch?: boolean;
+  disabled?: boolean;
 }
 
 /** Cover-art preview + Replace / Remove / Keep controls, shared by the
  * single and batch audio editors. */
-export default function CoverArtField({ current, op, onChange, batch }: CoverArtFieldProps) {
+export default function CoverArtField({ current, op, onChange, batch, disabled }: CoverArtFieldProps) {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
 
   async function pickReplacement() {
@@ -63,9 +64,10 @@ export default function CoverArtField({ current, op, onChange, batch }: CoverArt
             <span className="ml-1 text-fg-secondary">→ {basename(op.source_path)}</span>
           )}
         </p>
-        <div className="flex flex-wrap gap-2 text-xs">
+        <div className="flex flex-wrap gap-2 text-xs [&>button:disabled]:cursor-not-allowed [&>button:disabled]:opacity-50">
           <button
             type="button"
+            disabled={disabled}
             onClick={() => void pickReplacement()}
             className="btn-press rounded-md border border-subtle bg-surface-2 px-3 py-1.5 font-medium text-fg hover:border-accent/60"
           >
@@ -74,6 +76,7 @@ export default function CoverArtField({ current, op, onChange, batch }: CoverArt
           {(current || op.kind === "replace") && (
             <button
               type="button"
+              disabled={disabled}
               onClick={() => onChange({ kind: "remove" })}
               className="btn-press rounded-md border border-subtle bg-surface-2 px-3 py-1.5 font-medium text-fg-muted hover:border-error/60 hover:text-error"
             >
@@ -83,6 +86,7 @@ export default function CoverArtField({ current, op, onChange, batch }: CoverArt
           {op.kind !== "keep" && (
             <button
               type="button"
+              disabled={disabled}
               onClick={() => onChange({ kind: "keep" })}
               className="btn-press rounded-md px-3 py-1.5 font-medium text-fg-muted hover:text-fg"
             >

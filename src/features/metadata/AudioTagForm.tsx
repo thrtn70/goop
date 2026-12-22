@@ -1,84 +1,119 @@
-import { useWorkspaceOutcomeState } from "@/store/workspaceOutcomes";
 import { useWorkspaceOperation } from "@/store/workspaceOperations";
-import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
-import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
-import { useMemo } from "react";
+import { runSaveCleanup, useWorkspaceDraftState, useWorkspaceSubmissionMark, withWorkspaceDrafts } from "@/store/workspaceDrafts";
+import { useEffect, useMemo } from "react";
 import { api, metadataWrite } from "@/ipc/commands";
 import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
 import type { AudioTags, CoverArtOp, MetadataView, MetadataWriteItem } from "@/types";
 import CoverArtField from "./CoverArtField";
+import SetAsideNotice, { type KeptText } from "./SetAsideNotice";
+import TagConflictNotice, { type TagConflict } from "./TagConflictNotice";
 import UniversalMetadataView from "./UniversalMetadataView";
-import { basename, diff, TextField } from "./fields";
+import { basename, TextField } from "./fields";
+import { checkQueue, noteQueuedTagWrite } from "./pendingTagWrites";
+import { shownSetAside, withoutSetAsideText, type SetAside } from "./setAside";
+import {
+  dropConflicts, dropSettled, editTag, expectedTags, keepConflicts, keepOlderConflicts, shownTags, storedFields, tagChange, tagField, tooLongForDraft,
+  type TagEdits,
+} from "./tagEdits";
+import { checkShownTagWrite } from "./tagWriteCheck";
+import { useSettledSetAside } from "./useSettledSetAside";
+import { useTagSaveOutcome } from "./useTagSaveOutcome";
 
 interface AudioTagFormProps {
   view: MetadataView;
   onDone: () => void;
 }
 
-const EMPTY: AudioTags = {
-  title: null,
-  artist: null,
-  album: null,
-  album_artist: null,
-  track: null,
-  disc: null,
-  year: null,
-  genre: null,
-  comment: null,
-  composer: null,
-};
+type Tag = keyof AudioTags;
+const FIELDS: readonly { tag: Tag; label: string; numeric?: boolean }[] = [
+  { tag: "title", label: "Title" },
+  { tag: "artist", label: "Artist" },
+  { tag: "album", label: "Album" },
+  { tag: "album_artist", label: "Album artist" },
+  { tag: "track", label: "Track", numeric: true },
+  { tag: "disc", label: "Disc", numeric: true },
+  { tag: "year", label: "Year", numeric: true },
+  { tag: "genre", label: "Genre" },
+  { tag: "composer", label: "Composer" },
+  { tag: "comment", label: "Comment" },
+];
 
-/** Single-file audio editor: every field is prefilled with the file's current
- * value and diffed on save, so unchanged fields are left untouched. */
+/** Single-file audio editor. Fields show the file's current tags; only values
+ * the user typed are kept, each with the value it replaced, and only those
+ * that still match the file are saved. */
 function AudioTagForm({ view, onDone }: AudioTagFormProps) {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
-  const orig = useMemo(() => view.audio ?? EMPTY, [view.audio]);
+  const orig = useMemo<AudioTags>(() => shownTags(view.audio), [view.audio]);
+  // What the file stores for each field; an edit sends only while it is unchanged.
+  const stored = useMemo(() => storedFields(view), [view]);
 
-  const [title, setTitle] = useWorkspaceDraftState("AudioTagForm.title", orig.title ?? "");
-  const [artist, setArtist] = useWorkspaceDraftState("AudioTagForm.artist", orig.artist ?? "");
-  const [album, setAlbum] = useWorkspaceDraftState("AudioTagForm.album", orig.album ?? "");
-  const [albumArtist, setAlbumArtist] = useWorkspaceDraftState("AudioTagForm.albumArtist", orig.album_artist ?? "");
-  const [track, setTrack] = useWorkspaceDraftState("AudioTagForm.track", orig.track ?? "");
-  const [disc, setDisc] = useWorkspaceDraftState("AudioTagForm.disc", orig.disc ?? "");
-  const [year, setYear] = useWorkspaceDraftState("AudioTagForm.year", orig.year ?? "");
-  const [genre, setGenre] = useWorkspaceDraftState("AudioTagForm.genre", orig.genre ?? "");
-  const [composer, setComposer] = useWorkspaceDraftState("AudioTagForm.composer", orig.composer ?? "");
-  const [comment, setComment] = useWorkspaceDraftState("AudioTagForm.comment", orig.comment ?? "");
+  const [edits, setEdits] = useWorkspaceDraftState<TagEdits>("AudioTagForm.edits", {});
+  const [setAside, setSetAside] = useWorkspaceDraftState<SetAside>("AudioTagForm.setAside", {});
   const [cover, setCover] = useWorkspaceDraftState<CoverArtOp>("AudioTagForm.cover", { kind: "keep" });
   const [backup, setBackup] = useWorkspaceDraftState("AudioTagForm.backup", false);
   const { busy, begin } = useWorkspaceOperation();
-  const [error, setError] = useWorkspaceOutcomeState<string | null>("AudioTagForm.error", null);
+  const [error, setError] = useTagSaveOutcome("AudioTagForm.error");
+  const mark = useWorkspaceSubmissionMark();
+  useEffect(() => {
+    setEdits(current => dropSettled(current, orig));
+  }, [orig, setEdits]);
+  useSettledSetAside(setSetAside, orig);
 
+  const fields = useMemo(
+    () => FIELDS.map((field) => ({ ...field, state: tagField(edits[field.tag], orig[field.tag], stored[field.tag]) })),
+    [edits, orig, stored],
+  );
+  // A field the user can't type in can't take a kept text either.
+  const locked = (field: (typeof fields)[number]) =>
+    busy || (field.state.kind === "conflict" && field.state.older.length > 0);
   const audio = useMemo<AudioTags>(
-    () => ({
-      title: diff(title, orig.title),
-      artist: diff(artist, orig.artist),
-      album: diff(album, orig.album),
-      album_artist: diff(albumArtist, orig.album_artist),
-      track: diff(track, orig.track),
-      disc: diff(disc, orig.disc),
-      year: diff(year, orig.year),
-      genre: diff(genre, orig.genre),
-      composer: diff(composer, orig.composer),
-      comment: diff(comment, orig.comment),
-    }),
-    [title, artist, album, albumArtist, track, disc, year, genre, composer, comment, orig],
+    () => Object.fromEntries(fields.map((field) => [field.tag, tagChange(field.state)])) as AudioTags,
+    [fields],
+  );
+  const conflicts: TagConflict[] = fields.flatMap((field) =>
+    field.state.kind === "conflict"
+      ? [{ id: field.tag, label: field.label, yours: field.state.shown, current: field.state.current, older: field.state.older, storedAs: field.state.storedAs }]
+      : [],
+  );
+  const shown = useMemo(() => shownSetAside(setAside, edits, orig), [setAside, edits, orig]);
+  const kept: KeptText[] = fields.flatMap((field) =>
+    (Object.hasOwn(shown, field.tag) ? shown[field.tag] : []).map((text) => ({
+      id: JSON.stringify([field.tag, text]),
+      label: field.label,
+      text,
+      canUse: !locked(field),
+      onUse: () => {
+        setEdits((e) => editTag(e, field.tag, text, orig[field.tag], stored[field.tag]));
+        setSetAside((sa) => withoutSetAsideText(sa, field.tag, text));
+      },
+      onDiscard: () => setSetAside((sa) => withoutSetAsideText(sa, field.tag, text)),
+    })),
   );
 
-  const dirty =
-    Object.values(audio).some((v) => v !== null) || cover.kind !== "keep";
+  const dirty = Object.values(audio).some((v) => v !== null) || cover.kind !== "keep";
+  const blocked = !dirty || busy || conflicts.length > 0;
 
   async function handleApply() {
-    if (!dirty || busy) return;
+    if (blocked) return;
+    // What the values below were read from; a Save it no longer matches sends nothing.
+    const atClick = mark();
     const finish = begin();
     if (!finish) return;
     setError(null);
     try {
-      const item: MetadataWriteItem = { path: view.path, audio, cover_art: cover };
-      await api.metadata.run(metadataWrite([item], backup));
+      // The writer refuses the save if the file no longer holds the tags it was read with.
+      const item: MetadataWriteItem = { path: view.path, audio, cover_art: cover, expected: expectedTags(view) };
+      const result = await checkShownTagWrite([view], () => api.metadata.run(metadataWrite([item], backup)), () => mark() === atClick);
+      if ("held" in result) {
+        setError(result.held);
+        return;
+      }
+      const jobId = await result.sent;
+      noteQueuedTagWrite(jobId, [view.path]);
+      void checkQueue();
       enqueueToast({ variant: "success", title: "Metadata update queued" });
-      onDone();
+      runSaveCleanup(onDone);
     } catch (e) {
       setError(formatError(e));
     } finally {
@@ -93,32 +128,44 @@ function AudioTagForm({ view, onDone }: AudioTagFormProps) {
         <p className="text-xs text-fg-muted">Edit tags, then save in place.</p>
       </div>
 
-      <CoverArtField current={view.cover_art} op={cover} onChange={setCover} />
+      <TagConflictNotice
+        conflicts={conflicts}
+        onKeep={() => setEdits((e) => keepConflicts(e, orig, stored))}
+        onUseCurrent={() => setEdits((e) => dropConflicts(e, orig, stored))}
+        onUseOlder={() => setEdits((e) => keepOlderConflicts(e, orig, stored))}
+      />
+
+      <SetAsideNotice texts={kept} busy={busy} />
+
+      <CoverArtField current={view.cover_art} op={cover} onChange={setCover} disabled={busy} />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <TextField label="Title" value={title} onChange={setTitle} />
-        <TextField label="Artist" value={artist} onChange={setArtist} />
-        <TextField label="Album" value={album} onChange={setAlbum} />
-        <TextField label="Album artist" value={albumArtist} onChange={setAlbumArtist} />
-        <TextField label="Track" value={track} onChange={setTrack} inputMode="numeric" />
-        <TextField label="Disc" value={disc} onChange={setDisc} inputMode="numeric" />
-        <TextField label="Year" value={year} onChange={setYear} inputMode="numeric" />
-        <TextField label="Genre" value={genre} onChange={setGenre} />
-        <TextField label="Composer" value={composer} onChange={setComposer} />
-        <TextField label="Comment" value={comment} onChange={setComment} />
+        {fields.map((field) => (
+          <TextField
+            key={field.tag}
+            label={field.label}
+            value={field.state.shown}
+            onChange={(value) => setEdits((e) => editTag(e, field.tag, value, orig[field.tag], stored[field.tag]))}
+            inputMode={field.numeric ? "numeric" : undefined}
+            // Locked until the save is accepted, so no edit lands between
+            // the save and the edits it clears.
+            disabled={locked(field)}
+            draftTooLong={field.state.kind !== "current" && tooLongForDraft(field.state.shown)}
+          />
+        ))}
       </div>
 
       <div className="flex flex-wrap items-center gap-4 border-t border-subtle pt-3">
         <button
           type="button"
-          disabled={!dirty || busy}
+          disabled={blocked}
           onClick={() => void handleApply()}
           className="btn-press rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition duration-fast ease-out enabled:hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? "Saving…" : "Save in place"}
         </button>
         <label className="flex items-center gap-2 text-xs text-fg-muted">
-          <input type="checkbox" checked={backup} onChange={(e) => setBackup(e.target.checked)} />
+          <input type="checkbox" checked={backup} disabled={busy} onChange={(e) => setBackup(e.target.checked)} />
           Keep a .bak backup
         </label>
         {error && <span className="text-xs text-error">{error}</span>}
@@ -134,4 +181,4 @@ function AudioTagForm({ view, onDone }: AudioTagFormProps) {
   );
 }
 
-export default withWorkspaceDrafts(AudioTagForm, undefined, props => ["source", props.view.path]);
+export default withWorkspaceDrafts(AudioTagForm, undefined, props => ["source", props.view.path], ["AudioTagForm."]);

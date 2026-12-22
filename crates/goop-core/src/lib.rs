@@ -54,7 +54,7 @@ pub use image::{
 pub use instance::InstanceGuard;
 pub use job::{Job, JobId, JobKind, JobResult, JobState, ResultKind};
 pub use metadata::{
-    AudioTags, CoverArt, CoverArtOp, MetadataDomain, MetadataOperation, MetadataView,
+    AudioTags, CoverArt, CoverArtOp, ExpectedTags, MetadataDomain, MetadataOperation, MetadataView,
     MetadataWriteItem, RawTag,
 };
 pub use pdf::{

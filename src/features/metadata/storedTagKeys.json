@@ -1,0 +1,12 @@
+{
+  "title": ["TrackTitle"],
+  "artist": ["TrackArtist"],
+  "album": ["AlbumTitle"],
+  "album_artist": ["AlbumArtist"],
+  "track": ["TrackNumber"],
+  "disc": ["DiscNumber"],
+  "year": ["RecordingDate", "Year"],
+  "genre": ["Genre"],
+  "comment": ["Comment"],
+  "composer": ["Composer"]
+}
