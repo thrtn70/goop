@@ -4,6 +4,17 @@ import test from "node:test";
 
 const script = readFileSync(new URL("./fetch-sidecars.sh", import.meta.url), "utf8");
 
+function windowsFetch() {
+  const start = script.indexOf("\n  x86_64-pc-windows-msvc)\n");
+  assert.notEqual(start, -1, "missing the Windows target");
+  const end = script.indexOf("\n    ;;\n", start);
+  return script
+    .slice(start, end)
+    .split("\n")
+    .filter((line) => !/^\s*#/.test(line))
+    .join("\n");
+}
+
 test("macOS Homebrew sidecars fail closed on installation and version drift", () => {
   assert.doesNotMatch(script, /brew" install --quiet (?:ghostscript|mupdf-tools|tesseract) \|\| true/);
   for (const variable of [
@@ -52,14 +63,7 @@ test("Ghostscript resources are replaced on every run", () => {
 });
 
 test("the Windows fetch unpacks ffmpeg with the runner's 7-Zip, not unzip", () => {
-  const start = script.indexOf("\n  x86_64-pc-windows-msvc)\n");
-  assert.notEqual(start, -1, "missing the Windows target");
-  const end = script.indexOf("\n    ;;\n", start);
-  const windows = script
-    .slice(start, end)
-    .split("\n")
-    .filter((line) => !/^\s*#/.test(line))
-    .join("\n");
+  const windows = windowsFetch();
   assert.doesNotMatch(windows, /\bunzip\b/, "windows-latest does not ship unzip");
   assert.match(windows, /^ {4}"\$SEVENZIP" x \/tmp\/ffmpeg\.zip -o\/tmp\/ffmpeg_extract -y > \/dev\/null$/m);
   for (const tool of ["ffmpeg", "ffprobe"]) {
@@ -79,5 +83,17 @@ test("the Windows ffmpeg comes from a fixed archive snapshot, not the rolling gy
   assert.match(
     script,
     /^ {6}"https:\/\/web\.archive\.org\/web\/20261112084538id_\/https:\/\/www\.gyan\.dev\/ffmpeg\/builds\/packages\/ffmpeg-8\.1\.2-essentials_build\.zip" \\\n {6}"db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec" \\$/m,
+  );
+});
+
+test("the Windows Ghostscript is the reviewed Artifex release, the version macOS pins", () => {
+  const windows = windowsFetch();
+  const macosPin = script.match(/^MACOS_GHOSTSCRIPT_VERSION="([0-9.]+)"$/m)?.[1];
+  const windowsPin = windows.match(/^ {4}GS_VER_NODOT="([0-9]+)"$/m)?.[1];
+  assert.ok(macosPin, "missing the macOS Ghostscript pin");
+  assert.equal(windowsPin, macosPin.replaceAll(".", ""), "macOS and Windows must pin the same Ghostscript");
+  assert.match(
+    windows,
+    /^ {4}fetch_verified \\\n {6}"https:\/\/github\.com\/ArtifexSoftware\/ghostpdl-downloads\/releases\/download\/gs\$\{GS_VER_NODOT\}\/gs\$\{GS_VER_NODOT\}w64\.exe" \\\n {6}"e661bfbbbbbd3935a5b6f26dd5e5856e3b1434288178a1132be1cdd5fc28adb8" \\\n {6}\/tmp\/gs\.exe$/m,
   );
 });
