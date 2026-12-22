@@ -3,7 +3,9 @@ import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
 import { useCallback, useMemo } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import DropNote, { skippedNote, useDropNote } from "@/features/convert/DropNote";
 import DropZone from "@/features/convert/DropZone";
+import { fileName } from "@/features/metadata/pathNames";
 import ImageOperationPicker, {
   type ImageOperationKind,
 } from "@/features/image/ImageOperationPicker";
@@ -73,7 +75,9 @@ function ImagePage() {
   const selected = chosen !== null && files.includes(chosen) ? chosen : files[files.length - 1] ?? "";
   const names = useMemo(() => displayNames(files), [files]);
 
+  const [dropNote, setDropNote] = useDropNote();
   const addPaths = useCallback((paths: string[]) => {
+    setDropNote(skippedNote(paths.filter((p) => !isImage(p)).map(fileName), "Image Workshop"));
     const fresh = paths.filter(isImage);
     if (fresh.length === 0) return;
     let added = false;
@@ -85,7 +89,7 @@ function ImagePage() {
       return next;
     });
     if (added) chooseImage(null);
-  }, [setFiles]);
+  }, [setFiles, setDropNote]);
 
   const handleBrowse = useCallback(async () => {
     try {
@@ -149,6 +153,8 @@ function ImagePage() {
           </p>
         </div>
       </DropZone>
+
+      <DropNote note={dropNote} />
 
       {files.length > 0 && (
         <>

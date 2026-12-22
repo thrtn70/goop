@@ -3,9 +3,11 @@ import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
 import { useCallback } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import DropNote, { skippedNote, useDropNote } from "@/features/convert/DropNote";
 import DropZone from "@/features/convert/DropZone";
 import MetadataEditorFlow from "@/features/metadata/MetadataEditorFlow";
 import { basename } from "@/features/metadata/fields";
+import { fileName } from "@/features/metadata/pathNames";
 import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
 
@@ -37,14 +39,16 @@ function MetadataPage() {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
   const [files, setFiles] = useWorkspaceDraftState<string[]>("MetadataPage.files", []);
 
+  const [dropNote, setDropNote] = useDropNote();
   const addPaths = useCallback((paths: string[]) => {
+    setDropNote(skippedNote(paths.filter((p) => !isSupported(p)).map(fileName), "Metadata"));
     const fresh = paths.filter(isSupported);
     if (fresh.length === 0) return;
     setFiles((prev) => {
       const existing = new Set(prev);
       return [...prev, ...fresh.filter((p) => !existing.has(p))];
     });
-  }, [setFiles]);
+  }, [setFiles, setDropNote]);
 
   const handleBrowse = useCallback(async () => {
     try {
@@ -85,7 +89,7 @@ function MetadataPage() {
   }, [dropFiles]);
 
   const handleRemove = useCallback((path: string) => removeFiles([path]), [removeFiles]);
-  const handleClear = useCallback(() => removeFiles(files), [files, removeFiles]);
+  const handleClear = useCallback(() => { removeFiles(files); setDropNote(null); }, [files, removeFiles, setDropNote]);
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4 p-6">
@@ -112,6 +116,8 @@ function MetadataPage() {
           </p>
         </div>
       </DropZone>
+
+      <DropNote note={dropNote} />
 
       {files.length > 0 && (
         <>

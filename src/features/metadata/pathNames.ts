@@ -12,3 +12,7 @@ export function nameStart(path: string): number {
   const last = WINDOWS_PATH.test(path) ? Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) : path.lastIndexOf("/");
   return last + 1;
 }
+
+export function fileName(path: string): string {
+  return path.slice(nameStart(path)) || path;
+}
