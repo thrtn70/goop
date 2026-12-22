@@ -134,10 +134,10 @@ case "$TARGET" in
       "$GALLERY_DL_WINDOWS_SHA256" "$OUT_DIR/gallery-dl-$TARGET.exe"
     # Ghostscript — Artifex official release. The installer is a 7z-
     # compressed self-extractor; 7z is preinstalled on windows-latest.
-    GS_VER_NODOT="10040"
+    GS_VER_NODOT="10081"
     fetch_verified \
       "https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs${GS_VER_NODOT}/gs${GS_VER_NODOT}w64.exe" \
-      "7e81126cb545e62e7ce9c92b5f11390c76c6321d25b049fdaf9aa6c6fc4eac4f" \
+      "e661bfbbbbbd3935a5b6f26dd5e5856e3b1434288178a1132be1cdd5fc28adb8" \
       /tmp/gs.exe
     rm -rf /tmp/gs_extract
     "$SEVENZIP" x /tmp/gs.exe -o/tmp/gs_extract -y > /dev/null
