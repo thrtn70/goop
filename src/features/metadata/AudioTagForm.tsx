@@ -1,11 +1,12 @@
 import { useWorkspaceOperation } from "@/store/workspaceOperations";
 import { runSaveCleanup, useWorkspaceDraftState, useWorkspaceSubmissionMark, withWorkspaceDrafts } from "@/store/workspaceDrafts";
-import { useEffect, useMemo } from "react";
+import { useEffect, useId, useMemo } from "react";
 import { api, metadataWrite } from "@/ipc/commands";
 import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
 import type { AudioTags, CoverArtOp, MetadataView, MetadataWriteItem } from "@/types";
 import CoverArtField from "./CoverArtField";
+import SaveSummary from "./SaveSummary";
 import SetAsideNotice, { type KeptText } from "./SetAsideNotice";
 import TagConflictNotice, { type TagConflict } from "./TagConflictNotice";
 import UniversalMetadataView from "./UniversalMetadataView";
@@ -52,6 +53,7 @@ function AudioTagForm({ view, onDone }: AudioTagFormProps) {
   const [setAside, setSetAside] = useWorkspaceDraftState<SetAside>("AudioTagForm.setAside", {});
   const [cover, setCover] = useWorkspaceDraftState<CoverArtOp>("AudioTagForm.cover", { kind: "keep" });
   const [backup, setBackup] = useWorkspaceDraftState("AudioTagForm.backup", false);
+  const summaryId = useId();
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useTagSaveOutcome("AudioTagForm.error");
   const mark = useWorkspaceSubmissionMark();
@@ -159,11 +161,13 @@ function AudioTagForm({ view, onDone }: AudioTagFormProps) {
         <button
           type="button"
           disabled={blocked}
+          aria-describedby={summaryId}
           onClick={() => void handleApply()}
           className="btn-press rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition duration-fast ease-out enabled:hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? "Saving…" : "Save in place"}
         </button>
+        <SaveSummary id={summaryId} count={1} backup={backup} />
         <label className="flex items-center gap-2 text-xs text-fg-muted">
           <input type="checkbox" checked={backup} disabled={busy} onChange={(e) => setBackup(e.target.checked)} />
           Keep a .bak backup
