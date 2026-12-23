@@ -33,6 +33,7 @@ export default function PdfDeleteFlow({ file, onDone }: PdfDeleteFlowProps) {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    loadPages([]);
 
     void Promise.all([api.pdf.probe(file), api.pdf.pageThumbs(file).catch(() => [] as string[])])
       .then(([probe, thumbs]) => {

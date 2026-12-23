@@ -49,9 +49,6 @@ export default function PdfOcrFlow({ file, onDone }: PdfOcrFlowProps) {
       .then((langs) => {
         if (cancelled) return;
         setInstalled(langs);
-        if (langs.length > 0 && !langs.some((l) => l.code === lang)) {
-          setLang(langs[0].code);
-        }
       })
       .catch((e) => {
         if (!cancelled) setError(formatError(e));
@@ -62,9 +59,10 @@ export default function PdfOcrFlow({ file, onDone }: PdfOcrFlowProps) {
     return () => {
       cancelled = true;
     };
-    // We only want this on mount; `lang` defaulting is intentional.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [setError]);
+
+  // A pack that is not installed is only replaced on screen, so the saved choice survives.
+  const language = installed.length === 0 || installed.some((l) => l.code === lang) ? lang : installed[0].code;
 
   async function handleApply() {
     if (busy) return;
@@ -80,7 +78,7 @@ export default function PdfOcrFlow({ file, onDone }: PdfOcrFlowProps) {
       if (!dest) {
         return;
       }
-      await api.pdf.run(pdfOcr(file, dest, lang));
+      await api.pdf.run(pdfOcr(file, dest, language));
       enqueueToast({ variant: "success", title: "PDF OCR queued" });
       onDone();
     } catch (e) {
@@ -90,7 +88,7 @@ export default function PdfOcrFlow({ file, onDone }: PdfOcrFlowProps) {
     }
   }
 
-  const canApply = !busy && installed.length > 0 && !!lang;
+  const canApply = !busy && installed.length > 0 && !!language;
 
   return (
     <div className="flex flex-col gap-3">
@@ -118,7 +116,7 @@ export default function PdfOcrFlow({ file, onDone }: PdfOcrFlowProps) {
           </p>
         ) : (
           <select
-            value={lang}
+            value={language}
             onChange={(e) => setLang(e.target.value)}
             className="rounded-md border border-subtle bg-surface-2 px-3 py-1.5 text-sm text-fg"
           >

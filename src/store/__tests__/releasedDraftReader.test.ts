@@ -38,3 +38,21 @@ describe("drafts saved now and read by the released v0.3.12", () => {
     expect(readDraftEntriesOutcome(storage)).toEqual({ kind: "v2", entries: { ...shared, ...edits } });
   });
 });
+
+describe("PDF drafts kept per PDF and operation, read by v0.3.12", () => {
+  it("restores the older drafts beside them", () => {
+    const items = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => { items.set(key, value); },
+    };
+    const entries = {
+      [JSON.stringify(["compress", "CompressPage.pdfs"])]: { value: ["/a.pdf"] },
+      [JSON.stringify(["compress", "pdf", "/a.pdf", "PdfFlow.quality"])]: { value: "ebook" },
+      [JSON.stringify(["compress", "pdf-source", "/a.pdf", "compress", "PdfFlow.quality"])]: { value: "printer" },
+      [JSON.stringify(["compress", "pdf-source", "/a.pdf", "extract_pages", "PdfExtractFlow", "/a.pdf", "PdfSplitEditor.input"])]: { value: "2-3" },
+    };
+    expect(saveDraftEntries(storage, entries)).toBe(true);
+    expect(readAsReleased(storage)).toEqual({ kind: "v2", entries });
+  });
+});

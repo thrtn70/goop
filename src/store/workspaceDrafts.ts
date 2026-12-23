@@ -30,7 +30,8 @@ import type { FileMatch } from "@/features/metadata/fileIdentity";
 import { cloneVideoTrackPolicyDraft, type VideoTrackPolicyDraft } from "@/features/convert/videoTrackOptions";
 
 export type WorkspaceTool = "extract" | "convert" | "compress" | "image" | "metadata" | "recognize";
-type DraftScope = { tool: WorkspaceTool; path: readonly string[]; sources: readonly string[] };
+// legacyPath: where an earlier Goop saved this scope's values. It is only read.
+type DraftScope = { tool: WorkspaceTool; path: readonly string[]; sources: readonly string[]; legacyPath?: readonly string[] };
 type DraftEntry = { value: unknown };
 // replacement: Forget backed up savedRaw and kept only this session's entries,
 // but saving them failed. Until they are saved they replace savedRaw; the saved
@@ -128,6 +129,14 @@ const useDraftStore = create<DraftState>(() => ({
 // Entries this launch created from a form's default. An edit or a saved copy
 // always replaces the entry object, so membership means nobody chose the value.
 const untouchedSeeds = new WeakSet<DraftEntry>();
+// The old key each untouched default would have been filled from. Saving such a
+// default beside a recovered old draft would hide that draft after a restart.
+const seedLegacyKeys = new WeakMap<DraftEntry, string>();
+const withoutHidingSeeds = (entries: Record<string, DraftEntry>, saved: Record<string, DraftEntry>) =>
+  Object.fromEntries(Object.entries(entries).filter(([, entry]) => {
+    const legacyKey = seedLegacyKeys.get(entry);
+    return legacyKey === undefined || !Object.hasOwn(saved, legacyKey);
+  }));
 // Image and metadata forms re-create untouched defaults from the file on the
 // next launch. Saving them would keep a finished file's forms after a restart,
 // use draft room, and could restore a default the file has since overtaken.
@@ -399,7 +408,7 @@ export function recoverSavedDrafts(): boolean {
   try {
     const saved = decodeDraftEntries(raw);
     // Hydrate while protection is still active, so only the save below writes.
-    useDraftStore.setState(current => ({ ...hydrateSavedEntries(current, saved, mergeRestoredDrafts(saved, current.entries)), recoveryFailed: false }));
+    useDraftStore.setState(current => ({ ...hydrateSavedEntries(current, saved, mergeRestoredDrafts(saved, withoutHidingSeeds(current.entries, saved))), recoveryFailed: false }));
     // Entries are unchanged here, so autosave stays quiet until the save below.
     useDraftStore.setState({ protection: { kind: "recovered" } });
     return saveRecovered();
@@ -543,12 +552,18 @@ function scopeLifetime(state: DraftState, path: readonly string[], includeComple
 }
 
 /** Editable intent only: source bytes, probes, previews and platform handles never belong here. */
-export function WorkspaceDraftProvider({ tool, scope = [], sourcePaths = [], children }: { tool?: WorkspaceTool; scope?: readonly string[]; sourcePaths?: readonly string[]; children?: ReactNode }) {
+export function WorkspaceDraftProvider({ tool, scope = [], sourcePaths = [], legacyScope, children }: { tool?: WorkspaceTool; scope?: readonly string[]; sourcePaths?: readonly string[]; legacyScope?: readonly string[]; children?: ReactNode }) {
   const parent = useContext(ScopeContext);
   const selectedTool = tool ?? parent.tool;
   const serialized = JSON.stringify(tool ? scope : [...parent.path, ...scope]);
   const serializedSources = JSON.stringify([...new Set([...(tool ? [] : parent.sources), ...sourcePaths])]);
-  const value = useMemo(() => ({ tool: selectedTool, path: JSON.parse(serialized) as string[], sources: JSON.parse(serializedSources) as string[] }), [selectedTool, serialized, serializedSources]);
+  const serializedLegacy = JSON.stringify(legacyScope ?? (!tool && parent.legacyPath ? [...parent.legacyPath, ...scope] : null));
+  const value = useMemo<DraftScope>(() => ({
+    tool: selectedTool,
+    path: JSON.parse(serialized) as string[],
+    sources: JSON.parse(serializedSources) as string[],
+    legacyPath: (JSON.parse(serializedLegacy) as string[] | null) ?? undefined,
+  }), [selectedTool, serialized, serializedSources, serializedLegacy]);
   return createElement(ScopeContext.Provider, { value }, children);
 }
 
@@ -606,32 +621,41 @@ function ownMediaDraft<T>(slot: string, value: T): T {
 const withSessionKey = (session: ReadonlySet<string>, key: string): ReadonlySet<string> =>
   session.has(key) ? session : new Set([...session, key]);
 
+// An untouched default gives way to a value saved by an earlier Goop, which can
+// arrive after the form opened (Try again, Recover).
+const chosenEntry = (entry: DraftEntry | undefined, legacy: DraftEntry | undefined) =>
+  entry && legacy && untouchedSeeds.has(entry) ? undefined : entry;
+
 export function useWorkspaceDraftState<T>(slot: string, initial: T | (() => T)): [T, Dispatch<SetStateAction<T>>] {
-  const { tool, path, sources } = useContext(ScopeContext);
+  const { tool, path, sources, legacyPath } = useContext(ScopeContext);
   const key = JSON.stringify([tool, ...path, slot]);
+  const legacyKey = legacyPath ? JSON.stringify([tool, ...legacyPath, slot]) : null;
   const epochKey = key;
   const epoch = useDraftStore(s => s.epochs[epochKey] ?? 0);
-  const entry = useDraftStore(s => s.entries[key]);
+  const legacy = useDraftStore(s => legacyKey === null ? undefined : s.entries[legacyKey]);
+  const entry = useDraftStore(s => chosenEntry(s.entries[key], legacy));
   // A source change establishes new initial values; ordinary prop changes do
   // not overwrite an unfinished edit (same semantics as useState's initializer).
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const seed = useMemo(() => ownMediaDraft(slot, typeof initial === "function" ? (initial as () => T)() : initial), [key, epoch]);
+  const seed = useMemo(() => ownMediaDraft(slot, legacy ? legacy.value as T : typeof initial === "function" ? (initial as () => T)() : initial), [key, epoch, legacy]);
   useEffect(() => {
     useDraftStore.setState(s => {
       const session = withSessionKey(s.session, key);
-      if (s.entries[key]) return session === s.session ? s : { session };
+      if (chosenEntry(s.entries[key], legacy)) return session === s.session ? s : { session };
       const seeded: DraftEntry = { value: seed };
-      untouchedSeeds.add(seeded);
+      if (!legacy) untouchedSeeds.add(seeded);
+      if (!legacy && legacyKey !== null) seedLegacyKeys.set(seeded, legacyKey);
       return { entries: { ...s.entries, [key]: seeded }, session };
     });
-  }, [key, seed]);
+  }, [key, legacy, legacyKey, seed]);
   const setValue = useCallback<Dispatch<SetStateAction<T>>>((next) => {
     useDraftStore.setState(s => {
       if ((s.epochs[epochKey] ?? 0) !== epoch) return s;
-      const current = s.entries[key] ? s.entries[key].value as T : seed;
+      const saved = chosenEntry(s.entries[key], legacy);
+      const current = saved ? saved.value as T : seed;
       const nextValue = typeof next === "function" ? (next as (value: T) => T)(current) : next;
       const value = Object.is(current, nextValue) ? current : ownMediaDraft(slot, nextValue);
-      if (Object.is(current, value) && s.entries[key]) return s;
+      if (Object.is(current, value) && saved) return s;
       const revisions = { ...s.revisions };
       const parts = JSON.parse(key) as string[];
       // A successful old callback may clear only the form values it submitted.
@@ -648,7 +672,7 @@ export function useWorkspaceDraftState<T>(slot: string, initial: T | (() => T)):
       if (cleaningUp === 0) afterSave = false;
       return { entries: { ...s.entries, [key]: { value } }, revisions, session: withSessionKey(s.session, key) };
     });
-  }, [epoch, epochKey, key, seed, slot, sources, tool]);
+  }, [epoch, epochKey, key, legacy, seed, slot, sources, tool]);
   return [entry ? entry.value as T : seed, setValue];
 }
 
