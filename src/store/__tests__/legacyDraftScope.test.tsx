@@ -119,3 +119,26 @@ it("edits an untouched field from the recovered old draft, not from the default"
   act(() => field.result.current[1](value => value + ", 4"));
   expect(field.result.current[0]).toBe("1-2, 4");
 });
+
+it("does not save a closed field's default over the old draft when Recover runs", async () => {
+  const raw = JSON.parse(saved({ [oldKey]: "1-2" })) as { entries: Record<string, unknown> };
+  raw.entries["not a key"] = { value: 1 };
+  window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(raw));
+  const store = await launch();
+  openField(store).unmount();
+  act(() => { store.recoverSavedDrafts(); });
+  expect(entriesOf(store)).toEqual({ [oldKey]: { value: "1-2" } });
+  expect(openField(await launch()).result.current[0]).toBe("1-2");
+});
+
+it("keeps a closed field's edit when Recover brings the old draft back", async () => {
+  const raw = JSON.parse(saved({ [oldKey]: "1-2" })) as { entries: Record<string, unknown> };
+  raw.entries["not a key"] = { value: 1 };
+  window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(raw));
+  const store = await launch();
+  const field = openField(store);
+  act(() => field.result.current[1]("7"));
+  field.unmount();
+  act(() => { store.recoverSavedDrafts(); });
+  expect(openField(await launch()).result.current[0]).toBe("7");
+});

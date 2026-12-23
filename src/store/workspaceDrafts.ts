@@ -129,6 +129,14 @@ const useDraftStore = create<DraftState>(() => ({
 // Entries this launch created from a form's default. An edit or a saved copy
 // always replaces the entry object, so membership means nobody chose the value.
 const untouchedSeeds = new WeakSet<DraftEntry>();
+// The old key each untouched default would have been filled from. Saving such a
+// default beside a recovered old draft would hide that draft after a restart.
+const seedLegacyKeys = new WeakMap<DraftEntry, string>();
+const withoutHidingSeeds = (entries: Record<string, DraftEntry>, saved: Record<string, DraftEntry>) =>
+  Object.fromEntries(Object.entries(entries).filter(([, entry]) => {
+    const legacyKey = seedLegacyKeys.get(entry);
+    return legacyKey === undefined || !Object.hasOwn(saved, legacyKey);
+  }));
 // Image and metadata forms re-create untouched defaults from the file on the
 // next launch. Saving them would keep a finished file's forms after a restart,
 // use draft room, and could restore a default the file has since overtaken.
@@ -400,7 +408,7 @@ export function recoverSavedDrafts(): boolean {
   try {
     const saved = decodeDraftEntries(raw);
     // Hydrate while protection is still active, so only the save below writes.
-    useDraftStore.setState(current => ({ ...hydrateSavedEntries(current, saved, mergeRestoredDrafts(saved, current.entries)), recoveryFailed: false }));
+    useDraftStore.setState(current => ({ ...hydrateSavedEntries(current, saved, mergeRestoredDrafts(saved, withoutHidingSeeds(current.entries, saved))), recoveryFailed: false }));
     // Entries are unchanged here, so autosave stays quiet until the save below.
     useDraftStore.setState({ protection: { kind: "recovered" } });
     return saveRecovered();
@@ -636,9 +644,10 @@ export function useWorkspaceDraftState<T>(slot: string, initial: T | (() => T)):
       if (chosenEntry(s.entries[key], legacy)) return session === s.session ? s : { session };
       const seeded: DraftEntry = { value: seed };
       if (!legacy) untouchedSeeds.add(seeded);
+      if (!legacy && legacyKey !== null) seedLegacyKeys.set(seeded, legacyKey);
       return { entries: { ...s.entries, [key]: seeded }, session };
     });
-  }, [key, legacy, seed]);
+  }, [key, legacy, legacyKey, seed]);
   const setValue = useCallback<Dispatch<SetStateAction<T>>>((next) => {
     useDraftStore.setState(s => {
       if ((s.epochs[epochKey] ?? 0) !== epoch) return s;
