@@ -7,6 +7,7 @@ import { Plus, X } from "lucide-react";
 import { api, pdfInsertBlank } from "@/ipc/commands";
 import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
+import { usePdfFailure } from "./usePdfFailure";
 
 interface PdfInsertBlankFlowProps {
   file: string;
@@ -30,6 +31,7 @@ export default function PdfInsertBlankFlow({ file, onDone }: PdfInsertBlankFlowP
   const [draft, setDraft] = useWorkspaceDraftState<string>("PdfInsertBlankFlow.draft", "");
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfInsertBlankFlow.error", null);
+  const fail = usePdfFailure(basename(file), setError);
 
   useEffect(() => {
     let cancelled = false;
@@ -61,7 +63,7 @@ export default function PdfInsertBlankFlow({ file, onDone }: PdfInsertBlankFlowP
     setPositions((prev) => prev.filter((_, i) => i !== idx));
   }
 
-  const canApply = positions.length > 0 && !busy;
+  const canApply = positions.length > 0 && totalPages > 0 && !busy;
 
   async function handleApply() {
     if (!canApply) return;
@@ -80,7 +82,7 @@ export default function PdfInsertBlankFlow({ file, onDone }: PdfInsertBlankFlowP
       enqueueToast({ variant: "success", title: "PDF insert-blank queued" });
       onDone();
     } catch (e) {
-      setError(formatError(e));
+      fail(e);
     } finally {
       finish();
     }

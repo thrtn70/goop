@@ -7,6 +7,7 @@ import { api, pdfDeletePages } from "@/ipc/commands";
 import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
 import PdfPageGrid from "./PdfPageGrid";
+import { usePdfFailure } from "./usePdfFailure";
 
 interface PdfDeleteFlowProps {
   file: string;
@@ -29,6 +30,7 @@ export default function PdfDeleteFlow({ file, onDone }: PdfDeleteFlowProps) {
   const [loading, setLoading] = useState(true);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfDeleteFlow.error", null);
+  const fail = usePdfFailure(basename(file), setError);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,7 +82,7 @@ export default function PdfDeleteFlow({ file, onDone }: PdfDeleteFlowProps) {
       enqueueToast({ variant: "success", title: "PDF delete queued" });
       onDone();
     } catch (e) {
-      setError(formatError(e));
+      fail(e);
     } finally {
       finish();
     }

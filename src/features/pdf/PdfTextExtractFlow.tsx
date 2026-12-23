@@ -2,8 +2,8 @@ import { useWorkspaceOutcomeState } from "@/store/workspaceOutcomes";
 import { useWorkspaceOperation } from "@/store/workspaceOperations";
 import { save } from "@tauri-apps/plugin-dialog";
 import { api, pdfExtractText } from "@/ipc/commands";
-import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
+import { usePdfFailure } from "./usePdfFailure";
 
 interface PdfTextExtractFlowProps {
   file: string;
@@ -29,6 +29,7 @@ export default function PdfTextExtractFlow({ file, onDone }: PdfTextExtractFlowP
   const enqueueToast = useAppStore((s) => s.enqueueToast);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfTextExtractFlow.error", null);
+  const fail = usePdfFailure(basename(file), setError);
 
   async function handleApply() {
     if (busy) return;
@@ -48,7 +49,7 @@ export default function PdfTextExtractFlow({ file, onDone }: PdfTextExtractFlowP
       enqueueToast({ variant: "success", title: "PDF text extract queued" });
       onDone();
     } catch (e) {
-      setError(formatError(e));
+      fail(e);
     } finally {
       finish();
     }

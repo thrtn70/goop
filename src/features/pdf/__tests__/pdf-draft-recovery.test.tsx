@@ -55,15 +55,15 @@ async function saveOld(slot: string, value: unknown, extra: Record<string, unkno
   window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ version: 2, entries: { [key]: { value }, ...extra } }));
 }
 const recoveries = {
-  "Try again": async (slot: string, value: unknown) => {
-    await saveOld(slot, value);
+  "Try again": async (slot: string, value: unknown, extra: Record<string, unknown> = {}) => {
+    await saveOld(slot, value, extra);
     const get = window.localStorage.getItem.bind(window.localStorage);
     let blocked = true;
     window.localStorage.getItem = key => { if (blocked) throw new Error("blocked"); return get(key); };
     return (app: App) => { blocked = false; app.store.retryDraftPersistence(); };
   },
-  Recover: async (slot: string, value: unknown) => {
-    await saveOld(slot, value, { "not a key": { value: 1 } });
+  Recover: async (slot: string, value: unknown, extra: Record<string, unknown> = {}) => {
+    await saveOld(slot, value, { ...extra, "not a key": { value: 1 } });
     return (app: App) => { app.store.recoverSavedDrafts(); };
   },
 };
@@ -102,6 +102,28 @@ it.each(each)("%s keeps the old settings of a closed %s form for the next launch
   await recover(app, run);
   await (await launch()).open(op);
   expect(shown()).toEqual(expected);
+});
+
+const shownOperation = () => screen.getAllByRole("button", { pressed: true }).map(button => button.textContent ?? "").filter(text => !text.endsWith(".pdf"));
+const otherPdf = (slot: string, value: unknown) => ({ [JSON.stringify(["compress", "pdf", B, slot])]: { value } });
+it.each(Object.keys(recoveries) as Recovery[])("%s opens another PDF with its saved operation, not the default shown before", async how => {
+  const run = await recoveries[how]("PdfMetadataForm.title", "Title", otherPdf("PdfFlow.op", "split"));
+  const app = await launch();
+  const { show } = await app.open("compress");
+  await recover(app, run);
+  expect(shownOperation()).toEqual([expect.stringMatching(/^Compress/)]);
+  await show(B);
+  expect(shownOperation()).toEqual([expect.stringMatching(/^Split/)]);
+});
+
+it.each(Object.keys(recoveries) as Recovery[])("%s opens another PDF with its saved images, not the empty list shown before", async how => {
+  const run = await recoveries[how]("PdfMetadataForm.title", "Title", otherPdf("ImagesToPdfFlow.images", ["/old.png"]));
+  const app = await launch();
+  const { show } = await app.open("images_to_pdf");
+  await recover(app, run);
+  expect(screen.queryByText("old.png")).toBeNull();
+  await show(B);
+  expect(screen.getByText("old.png")).toBeTruthy();
 });
 
 const pageForms: PdfOperationKind[] = ["reorder", "delete_pages", "rotate"];

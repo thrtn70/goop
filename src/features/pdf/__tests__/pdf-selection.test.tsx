@@ -7,6 +7,7 @@ import PdfFlow from "../PdfFlow";
 import type { PdfOperationKind } from "../PdfOperationPicker";
 import { memoryStorage } from "@/test/memoryStorage";
 import { DRAFT_STORAGE_KEY } from "@/store/draftStorageKeys";
+import { useAppStore } from "@/store/appStore";
 import { forgetWorkspaceSource, resetWorkspaceDrafts, useWorkspaceDraftEntries, useWorkspaceDraftState, WorkspaceDraftProvider } from "@/store/workspaceDrafts";
 
 const mocks = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn(), run: vi.fn(), probe: vi.fn() }));
@@ -22,6 +23,7 @@ const languages = (...codes: string[]) =>
   vi.mocked(api.sidecar.tessdataInstalled).mockResolvedValue(codes.map(code => ({ code, display_name: code, bundled: false })) as Awaited<ReturnType<typeof api.sidecar.tessdataInstalled>>);
 beforeEach(() => {
   vi.clearAllMocks();
+  useAppStore.setState({ toasts: [] });
   vi.stubGlobal("localStorage", memoryStorage());
   mocks.probe.mockResolvedValue({ pages: 9 });
   mocks.save.mockResolvedValue("/out.pdf");
@@ -69,6 +71,12 @@ function heldRun() {
   mocks.run.mockReturnValue(new Promise<string>(resolve => { finish = resolve; }));
   return () => act(async () => finish("job"));
 }
+function failingRun() {
+  let fail!: (reason: Error) => void;
+  mocks.run.mockReturnValue(new Promise<string>((_, reject) => { fail = reject; }));
+  return () => act(async () => fail(new Error("disk full")));
+}
+const errorToasts = () => useAppStore.getState().toasts.filter(toast => toast.variant === "error").map(({ title, detail }) => [title, detail]);
 
 it("keeps Compress with two PDFs and compresses only the newest", async () => {
   await open([A, B]);
@@ -149,6 +157,21 @@ it("does not switch to an older group's Merge when a PDF is added", async () => 
   expect(entries()[OP]?.value).toBe("compress");
 });
 
+it("does not pull in an older group's images or language when a PDF is added", async () => {
+  languages("eng", "deu");
+  saveDraft(key("pdf", A, B, "ImagesToPdfFlow.images"), ["/old.png"]);
+  saveDraft(key("pdf", A, B, "ImageOcrFlow.lang"), "deu");
+  await open([A], "images_to_pdf");
+  await load([A, B]);
+  expect(screen.queryByText("old.png")).toBeNull();
+  await load([A]);
+  await pick(/^(Image OCR|OCR images)/);
+  const language = () => screen.getByRole<HTMLSelectElement>("combobox").value;
+  expect(language()).toBe("eng");
+  await load([A, B]);
+  expect(language()).toBe("eng");
+});
+
 it("brings back a PDF's older settings after a restart in which only its defaults were shown", async () => {
   const older = { [key("pdf", A, "PdfFlow.quality")]: { value: "printer" } };
   window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ version: 2, entries: older }));
@@ -187,6 +210,74 @@ it("finishes the submitted PDF when another one is selected meanwhile", async ()
   await finish();
   expect(done.mock.calls).toEqual([[[B]]]);
   expect(pressed("a.pdf")).toBe("true");
+});
+
+it.each([["split", "Split PDF"], ["extract_pages", "Extract to single PDF"]] as const)("finishes %s after another PDF was looked at meanwhile", async (op, button) => {
+  const finish = heldRun();
+  await open([A, B], op);
+  fireEvent.change(screen.getByLabelText("Page ranges"), { target: { value: "1-2" } });
+  await click(button);
+  await click("a.pdf");
+  await click("b.pdf");
+  await finish();
+  expect(done.mock.calls).toEqual([[[B]]]);
+});
+
+it("keeps a PDF whose page ranges were edited while its split was being queued", async () => {
+  const finish = heldRun();
+  await open([A, B], "split");
+  const type = (value: string) => fireEvent.change(screen.getByLabelText("Page ranges"), { target: { value } });
+  type("1-2");
+  await click("Split PDF");
+  type("3-4");
+  await finish();
+  expect(done).not.toHaveBeenCalled();
+});
+
+const pageOne = (change = {}) => ({ originalPage: 1, deleted: false, rotation: null, ...change });
+const pageTwo = { originalPage: 2, deleted: false, rotation: null };
+it.each([
+  ["compress", "Compress PDF", null, null],
+  ["split", "Split PDF", "PdfSplitEditor.input", "1"],
+  ["extract_pages", "Extract to single PDF", ["PdfExtractFlow", "/b.pdf", "PdfSplitEditor.input"], "1"],
+  ["reorder", "Apply reorder", "PdfReorderFlow.pages", [pageTwo, pageOne()]],
+  ["delete_pages", /^Delete 1 page/, "PdfDeleteFlow.pages", [pageOne({ deleted: true }), pageTwo]],
+  ["rotate", "Apply 1 rotation", "PdfRotateFlow.pages", [pageOne({ rotation: "cw90" }), pageTwo]],
+  ["insert_blank", "Insert 1 blank page", "PdfInsertBlankFlow.positions", [1]],
+  ["set_metadata", "Save metadata", "PdfMetadataForm.title", "Title"],
+  ["extract_text", "Extract text", null, null],
+  ["extract_images", "Extract images", null, null],
+  ["pdf_ocr", "Run OCR", null, null],
+] as const)("names the PDF when %s fails while another one is selected", async (op, button, slot, value) => {
+  mocks.probe.mockResolvedValue({ pages: 2 });
+  if (slot) saveDraft(key("pdf-source", B, op, ...[slot].flat()), value);
+  const fail = failingRun();
+  await open([A, B], op);
+  const action = screen.getAllByRole("button", { name: button }).filter(found => !found.hasAttribute("aria-pressed"));
+  await act(async () => { fireEvent.click(action[action.length - 1]); });
+  expect(mocks.run).toHaveBeenCalledTimes(1);
+  await click("a.pdf");
+  await fail();
+  expect(errorToasts()).toEqual([["Couldn't queue b.pdf", expect.stringContaining("disk full")]]);
+  expect(done).not.toHaveBeenCalled();
+});
+
+it("says a merge failed when another operation is on screen", async () => {
+  const fail = failingRun();
+  await open([A, B], "merge");
+  await click("Merge PDFs");
+  await pick(/^Compress/);
+  await fail();
+  expect(errorToasts()).toEqual([["Couldn't queue the merge of 2 PDFs", expect.stringContaining("disk full")]]);
+});
+
+it("does not add blank pages to a PDF whose pages could not be read", async () => {
+  saveDraft(key("pdf-source", A, "insert_blank", "PdfInsertBlankFlow.positions"), [1]);
+  mocks.probe.mockRejectedValue(new Error("no pages read"));
+  await open([A], "insert_blank");
+  expect(screen.getByText(/no pages read/)).toBeTruthy();
+  const save = screen.getAllByRole<HTMLButtonElement>("button").filter(button => /^(Insert|Apply|Save)/.test(button.textContent ?? "") && !button.hasAttribute("aria-pressed"));
+  expect(save.map(button => button.disabled)).toEqual([true]);
 });
 
 it.each(["compress", "merge"] as const)("keeps a PDF removed and added again while %s is being queued", async op => {

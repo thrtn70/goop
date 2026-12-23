@@ -5,13 +5,14 @@ import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
 import type { PageRange } from "@/types";
 import PdfRunRow from "./PdfRunRow";
 import PdfSplitEditor from "./PdfSplitEditor";
+import { basename } from "./pdfNames";
 import { usePdfPageCount } from "./usePdfPageCount";
 import { usePdfRun } from "./usePdfRun";
 
 export default function PdfSplitAction({ file, onDone }: { file: string; onDone: () => void }) {
   const [ranges, setRanges] = useWorkspaceDraftState<PageRange[]>("PdfFlow.ranges", []);
   const [rangesValid, setRangesValid] = useState(false);
-  const { busy, error, setError, run } = usePdfRun("split", onDone);
+  const { busy, error, setError, run } = usePdfRun("split", basename(file), onDone);
   const totalPages = usePdfPageCount(file, setError);
 
   const split = () => run(async () => {

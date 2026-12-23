@@ -9,6 +9,7 @@ import { useAppStore } from "@/store/appStore";
 import PdfPageGrid from "./PdfPageGrid";
 import type { PageState } from "./PdfPageCard";
 import type { PageRotation, RotationDegrees } from "@/types";
+import { usePdfFailure } from "./usePdfFailure";
 
 interface PdfRotateFlowProps {
   file: string;
@@ -31,6 +32,7 @@ export default function PdfRotateFlow({ file, onDone }: PdfRotateFlowProps) {
   const [loading, setLoading] = useState(true);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfRotateFlow.error", null);
+  const fail = usePdfFailure(basename(file), setError);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,7 +91,7 @@ export default function PdfRotateFlow({ file, onDone }: PdfRotateFlowProps) {
       enqueueToast({ variant: "success", title: "PDF rotate queued" });
       onDone();
     } catch (e) {
-      setError(formatError(e));
+      fail(e);
     } finally {
       finish();
     }
