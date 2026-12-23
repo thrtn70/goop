@@ -7,7 +7,7 @@ import { usePdfRun } from "./usePdfRun";
 
 export default function PdfMergeAction({ files, onDone }: { files: string[]; onDone: () => void }) {
   const { busy, error, setError, run } = usePdfRun("merge", onDone);
-  usePdfPageCount(files, setError);
+  usePdfPageCount(files.length === 1 ? files[0] : null, setError);
 
   const merge = () => run(async () => {
     const dest = await save({ defaultPath: `${stemOf(files[0])}-merged.pdf`, title: "Save merged PDF" });

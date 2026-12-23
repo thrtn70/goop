@@ -94,13 +94,12 @@ describe("PdfOperationPicker", () => {
   // (the ARIA radio contract requires both). Tests use role="button"
   // and assert on aria-pressed accordingly.
 
-  it("disables every op except Merge on multi-file drops", () => {
+  it("offers every op", () => {
     render(
-      <PdfOperationPicker selected="merge" onSelect={() => {}} multiFile={true} />,
+      <PdfOperationPicker selected="merge" onSelect={() => {}} />,
     );
-    const merge = screen.getByRole("button", { name: /Merge/ });
-    expect(merge).toHaveProperty("disabled", false);
     for (const label of [
+      "Merge",
       "Split",
       "Compress",
       "Extract pages",
@@ -112,13 +111,13 @@ describe("PdfOperationPicker", () => {
     ]) {
       expect(
         screen.getByRole("button", { name: new RegExp(label) }),
-      ).toHaveProperty("disabled", true);
+      ).toHaveProperty("disabled", false);
     }
   });
 
   it("enables every op on single-file drops", () => {
     render(
-      <PdfOperationPicker selected="split" onSelect={() => {}} multiFile={false} />,
+      <PdfOperationPicker selected="split" onSelect={() => {}} />,
     );
     for (const label of [
       "Merge",
@@ -138,7 +137,7 @@ describe("PdfOperationPicker", () => {
   });
 
   it("marks the selected operation with aria-pressed=true", () => {
-    render(<PdfOperationPicker selected="compress" onSelect={() => {}} multiFile={false} />);
+    render(<PdfOperationPicker selected="compress" onSelect={() => {}} />);
     expect(
       screen.getByRole("button", { name: /Compress/ }).getAttribute("aria-pressed"),
     ).toBe("true");

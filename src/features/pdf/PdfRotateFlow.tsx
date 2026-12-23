@@ -27,7 +27,7 @@ function stemOf(p: string): string {
 
 export default function PdfRotateFlow({ file, onDone }: PdfRotateFlowProps) {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
-  const { pages, setPages, loadPages } = usePdfPageDrafts("PdfRotateFlow.pages");
+  const { pages, setPages, loadPages, ready } = usePdfPageDrafts("PdfRotateFlow.pages");
   const [loading, setLoading] = useState(true);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfRotateFlow.error", null);
@@ -70,7 +70,7 @@ export default function PdfRotateFlow({ file, onDone }: PdfRotateFlowProps) {
   const rotations: PageRotation[] = pages
     .filter((p): p is PageState & { rotation: RotationDegrees } => p.rotation !== null)
     .map((p) => ({ page: p.originalPage, rotation: p.rotation }));
-  const canApply = rotations.length > 0 && !busy;
+  const canApply = ready && rotations.length > 0 && !busy;
 
   async function handleApply() {
     if (!canApply) return;

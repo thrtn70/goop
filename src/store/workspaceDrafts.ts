@@ -137,12 +137,13 @@ const withoutHidingSeeds = (entries: Record<string, DraftEntry>, saved: Record<s
     const legacyKey = seedLegacyKeys.get(entry);
     return legacyKey === undefined || !Object.hasOwn(saved, legacyKey);
   }));
-// Image and metadata forms re-create untouched defaults from the file on the
+// Image, metadata and PDF forms re-create untouched defaults from the file on the
 // next launch. Saving them would keep a finished file's forms after a restart,
 // use draft room, and could restore a default the file has since overtaken.
 // Page-level slots such as the file list sit directly under the tool and stay.
 const sourceFormKey = (key: string) => {
   const parts = JSON.parse(key) as string[];
+  if (parts[1] === "pdf-source" || parts[1] === "pdf-images") return true;
   return (parts[0] === "image" || parts[0] === "metadata") && parts.length > 2;
 };
 const persistable = (entries: Record<string, DraftEntry>) =>
@@ -585,7 +586,10 @@ export function withWorkspaceDrafts<P extends object>(Component: ComponentType<P
     const lifetime = useDraftStore(state => scopeLifetime(state, lifetimePath));
     const revisionKey = JSON.stringify(lifetimePath);
     const revision = useDraftStore(state => state.revisions[revisionKey] ?? 0);
-    const sourceRevision = (state: DraftState) => JSON.stringify(sources.map(path => state.revisions[JSON.stringify(["source-edit", namespace, path])] ?? 0));
+    const sourceRevision = (state: DraftState) => JSON.stringify(sources.map(path => [
+      state.scopeEpochs[JSON.stringify(["source", namespace, path])] ?? 0,
+      state.revisions[JSON.stringify(["source-edit", namespace, path])] ?? 0,
+    ]));
     const submittedSources = useDraftStore(sourceRevision);
     const onDone = "onDone" in props && typeof props.onDone === "function" ? props.onDone as () => void : null;
     const scopedProps = onDone ? { ...props, onDone: () => {
@@ -622,18 +626,25 @@ const withSessionKey = (session: ReadonlySet<string>, key: string): ReadonlySet<
   session.has(key) ? session : new Set([...session, key]);
 
 // An untouched default gives way to a value saved by an earlier Goop, which can
-// arrive after the form opened (Try again, Recover).
-const chosenEntry = (entry: DraftEntry | undefined, legacy: DraftEntry | undefined) =>
-  entry && legacy && untouchedSeeds.has(entry) ? undefined : entry;
+// arrive after the form opened (Try again, Recover). With `pinnedKey`, only the
+// place it was first looked up in may replace it.
+const chosenEntry = (entry: DraftEntry | undefined, legacy: DraftEntry | undefined, pinnedKey: string | null = null) =>
+  entry && legacy && untouchedSeeds.has(entry) && (pinnedKey === null || seedLegacyKeys.get(entry) === pinnedKey) ? undefined : entry;
 
-export function useWorkspaceDraftState<T>(slot: string, initial: T | (() => T)): [T, Dispatch<SetStateAction<T>>] {
+/**
+ * `seedScope` is where an earlier Goop kept this value. It fills the slot once;
+ * a later change of that scope never replaces the value in use.
+ */
+export function useWorkspaceDraftState<T>(slot: string, initial: T | (() => T), seedScope?: readonly string[]): [T, Dispatch<SetStateAction<T>>] {
   const { tool, path, sources, legacyPath } = useContext(ScopeContext);
   const key = JSON.stringify([tool, ...path, slot]);
-  const legacyKey = legacyPath ? JSON.stringify([tool, ...legacyPath, slot]) : null;
+  const olderPath = seedScope ?? legacyPath;
+  const legacyKey = olderPath ? JSON.stringify([tool, ...olderPath, slot]) : null;
+  const pinnedKey = seedScope ? legacyKey : null;
   const epochKey = key;
   const epoch = useDraftStore(s => s.epochs[epochKey] ?? 0);
   const legacy = useDraftStore(s => legacyKey === null ? undefined : s.entries[legacyKey]);
-  const entry = useDraftStore(s => chosenEntry(s.entries[key], legacy));
+  const entry = useDraftStore(s => chosenEntry(s.entries[key], legacy, pinnedKey));
   // A source change establishes new initial values; ordinary prop changes do
   // not overwrite an unfinished edit (same semantics as useState's initializer).
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -641,17 +652,17 @@ export function useWorkspaceDraftState<T>(slot: string, initial: T | (() => T)):
   useEffect(() => {
     useDraftStore.setState(s => {
       const session = withSessionKey(s.session, key);
-      if (chosenEntry(s.entries[key], legacy)) return session === s.session ? s : { session };
+      if (chosenEntry(s.entries[key], legacy, pinnedKey)) return session === s.session ? s : { session };
       const seeded: DraftEntry = { value: seed };
       if (!legacy) untouchedSeeds.add(seeded);
       if (!legacy && legacyKey !== null) seedLegacyKeys.set(seeded, legacyKey);
       return { entries: { ...s.entries, [key]: seeded }, session };
     });
-  }, [key, legacy, legacyKey, seed]);
+  }, [key, legacy, legacyKey, pinnedKey, seed]);
   const setValue = useCallback<Dispatch<SetStateAction<T>>>((next) => {
     useDraftStore.setState(s => {
       if ((s.epochs[epochKey] ?? 0) !== epoch) return s;
-      const saved = chosenEntry(s.entries[key], legacy);
+      const saved = chosenEntry(s.entries[key], legacy, pinnedKey);
       const current = saved ? saved.value as T : seed;
       const nextValue = typeof next === "function" ? (next as (value: T) => T)(current) : next;
       const value = Object.is(current, nextValue) ? current : ownMediaDraft(slot, nextValue);
@@ -672,7 +683,7 @@ export function useWorkspaceDraftState<T>(slot: string, initial: T | (() => T)):
       if (cleaningUp === 0) afterSave = false;
       return { entries: { ...s.entries, [key]: { value } }, revisions, session: withSessionKey(s.session, key) };
     });
-  }, [epoch, epochKey, key, legacy, seed, slot, sources, tool]);
+  }, [epoch, epochKey, key, legacy, pinnedKey, seed, slot, sources, tool]);
   return [entry ? entry.value as T : seed, setValue];
 }
 
@@ -769,8 +780,8 @@ export function useWorkspaceSubmissionMark(): () => string {
 }
 
 /** A new operation choice retires cleanup while keeping every editable value. */
-export function retireWorkspaceCompletion(tool: WorkspaceTool) {
-  const key = JSON.stringify([tool]);
+export function retireWorkspaceCompletion(tool: WorkspaceTool, scope: readonly string[] = []) {
+  const key = JSON.stringify([tool, ...scope]);
   useDraftStore.setState(state => ({ completionEpochs: {...state.completionEpochs, [key]: (state.completionEpochs[key] ?? 0) + 1} }));
 }
 

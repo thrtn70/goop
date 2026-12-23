@@ -25,7 +25,7 @@ function stemOf(p: string): string {
 
 export default function PdfDeleteFlow({ file, onDone }: PdfDeleteFlowProps) {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
-  const { pages, setPages, loadPages } = usePdfPageDrafts("PdfDeleteFlow.pages");
+  const { pages, setPages, loadPages, ready } = usePdfPageDrafts("PdfDeleteFlow.pages");
   const [loading, setLoading] = useState(true);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfDeleteFlow.error", null);
@@ -61,7 +61,7 @@ export default function PdfDeleteFlow({ file, onDone }: PdfDeleteFlowProps) {
 
   const toDelete = pages.filter((p) => p.deleted).map((p) => p.originalPage);
   const wouldEmpty = toDelete.length > 0 && toDelete.length === pages.length;
-  const canApply = toDelete.length > 0 && !wouldEmpty && !busy;
+  const canApply = ready && toDelete.length > 0 && !wouldEmpty && !busy;
 
   async function handleApply() {
     if (!canApply) return;

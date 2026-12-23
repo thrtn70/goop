@@ -8,15 +8,15 @@ import { stemOf } from "./pdfNames";
 import { usePdfPageCount } from "./usePdfPageCount";
 import { usePdfRun } from "./usePdfRun";
 
-export default function PdfCompressAction({ files, onDone }: { files: string[]; onDone: () => void }) {
+export default function PdfCompressAction({ file, onDone }: { file: string; onDone: () => void }) {
   const [quality, setQuality] = useWorkspaceDraftState<PdfQuality>("PdfFlow.quality", "ebook");
   const { busy, error, setError, run } = usePdfRun("compress", onDone);
-  usePdfPageCount(files, setError);
+  usePdfPageCount(file, setError);
 
   const compress = () => run(async () => {
-    const dest = await save({ defaultPath: `${stemOf(files[0])}-compressed.pdf`, title: "Save compressed PDF" });
+    const dest = await save({ defaultPath: `${stemOf(file)}-compressed.pdf`, title: "Save compressed PDF" });
     if (!dest) return false;
-    await api.pdf.run(pdfCompress(files[0], dest, quality));
+    await api.pdf.run(pdfCompress(file, dest, quality));
     return true;
   });
 

@@ -26,7 +26,7 @@ function stemOf(p: string): string {
 
 export default function PdfReorderFlow({ file, onDone }: PdfReorderFlowProps) {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
-  const { pages, setPages, loadPages } = usePdfPageDrafts("PdfReorderFlow.pages");
+  const { pages, setPages, loadPages, ready } = usePdfPageDrafts("PdfReorderFlow.pages");
   const [initial, setInitial] = useState<PageState[]>([]);
   const [loading, setLoading] = useState(true);
   const { busy, begin } = useWorkspaceOperation();
@@ -61,7 +61,7 @@ export default function PdfReorderFlow({ file, onDone }: PdfReorderFlowProps) {
     };
   }, [file, loadPages, setError]);
 
-  const dirty = pages.some((p, idx) => p.originalPage !== initial[idx]?.originalPage);
+  const dirty = ready && pages.some((p, idx) => p.originalPage !== initial[idx]?.originalPage);
 
   async function handleApply() {
     if (!dirty || pages.length === 0) return;

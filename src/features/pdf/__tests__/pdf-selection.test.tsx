@@ -1,0 +1,252 @@
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { useState, type ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "@/ipc/commands";
+import PdfFlow from "../PdfFlow";
+import type { PdfOperationKind } from "../PdfOperationPicker";
+import { memoryStorage } from "@/test/memoryStorage";
+import { DRAFT_STORAGE_KEY } from "@/store/draftStorageKeys";
+import { forgetWorkspaceSource, resetWorkspaceDrafts, useWorkspaceDraftEntries, useWorkspaceDraftState, WorkspaceDraftProvider } from "@/store/workspaceDrafts";
+
+const mocks = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn(), run: vi.fn(), probe: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open, save: mocks.save }));
+vi.mock("@/ipc/commands", async original => {
+  const real = await original<typeof import("@/ipc/commands")>();
+  return { ...real, api: { ...real.api,
+    sidecar: { ...real.api.sidecar, tessdataInstalled: vi.fn() },
+    pdf: { ...real.api.pdf, run: mocks.run, probe: mocks.probe },
+  } };
+});
+const languages = (...codes: string[]) =>
+  vi.mocked(api.sidecar.tessdataInstalled).mockResolvedValue(codes.map(code => ({ code, display_name: code, bundled: false })) as Awaited<ReturnType<typeof api.sidecar.tessdataInstalled>>);
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("localStorage", memoryStorage());
+  mocks.probe.mockResolvedValue({ pages: 9 });
+  mocks.save.mockResolvedValue("/out.pdf");
+  mocks.open.mockResolvedValue("/out");
+  mocks.run.mockResolvedValue("job");
+  languages("eng");
+});
+afterEach(() => { cleanup(); resetWorkspaceDrafts(); vi.unstubAllGlobals(); });
+
+const A = "/a.pdf";
+const B = "/b.pdf";
+const C = "/c.pdf";
+const key = (...parts: string[]) => JSON.stringify(["compress", ...parts]);
+const OP = key("PdfFlow.op");
+const entries = () => renderHook(() => useWorkspaceDraftEntries()).result.current;
+function saveDraft(saved: string, value: unknown) {
+  const [, ...parts] = JSON.parse(saved) as string[];
+  const slot = parts.pop()!;
+  const wrapper = ({ children }: { children: ReactNode }) => <WorkspaceDraftProvider tool="compress" scope={parts}>{children}</WorkspaceDraftProvider>;
+  const field = renderHook(() => useWorkspaceDraftState<unknown>(slot, value), { wrapper });
+  act(() => field.result.current[1](value));
+  field.unmount();
+}
+let setFiles: (files: string[]) => void;
+const done = vi.fn();
+function Host({ start, op }: { start: string[]; op: PdfOperationKind }) {
+  const [files, set] = useState(start);
+  setFiles = set;
+  return <PdfFlow files={files} defaultOp={op} onFilesChanged={set} onDone={(finished: string[]) => { done(finished); set(now => now.filter(path => !finished.includes(path))); }} />;
+}
+async function open(start: string[], op: PdfOperationKind = "compress") {
+  let view!: ReturnType<typeof render>;
+  await act(async () => { view = render(<MemoryRouter><WorkspaceDraftProvider tool="compress"><Host start={start} op={op} /></WorkspaceDraftProvider></MemoryRouter>); });
+  return view;
+}
+const load = (files: string[]) => act(async () => setFiles(files));
+const click = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
+const picker = () => within(screen.getByLabelText("PDF operation"));
+const operation = () => picker().getAllByRole("button", { pressed: true }).map(button => button.textContent);
+const pick = (name: RegExp) => act(async () => { fireEvent.click(picker().getByRole("button", { name })); });
+const pressed = (name: string) => screen.getByRole("button", { name }).getAttribute("aria-pressed");
+const submitted = () => JSON.stringify(mocks.run.mock.calls[mocks.run.mock.calls.length - 1][0]);
+function heldRun() {
+  let finish!: (id: string) => void;
+  mocks.run.mockReturnValue(new Promise<string>(resolve => { finish = resolve; }));
+  return () => act(async () => finish("job"));
+}
+
+it("keeps Compress with two PDFs and compresses only the newest", async () => {
+  await open([A, B]);
+  expect(operation()).toEqual([expect.stringMatching(/^Compress/)]);
+  expect(pressed("b.pdf")).toBe("true");
+  expect(pressed("a.pdf")).toBe("false");
+  expect(screen.getByText("Applies to b.pdf")).toBeTruthy();
+  await click("Compress PDF");
+  expect(submitted()).toContain(B);
+  expect(submitted()).not.toContain(A);
+  expect(done).toHaveBeenCalledWith([B]);
+});
+
+it("runs on the PDF you select, with that PDF's own settings", async () => {
+  saveDraft(key("pdf-source", A, "compress", "PdfFlow.quality"), "printer");
+  await open([A, B]);
+  await click("a.pdf");
+  expect(screen.getByText("Applies to a.pdf")).toBeTruthy();
+  expect(screen.getByRole("radio", { name: /Printer/ }).getAttribute("aria-checked")).toBe("true");
+  await click("Compress PDF");
+  expect(submitted()).toContain(A);
+  expect(submitted()).not.toContain(B);
+});
+
+it("offers every operation whatever number of PDFs is loaded", async () => {
+  await open([A, B]);
+  expect(picker().getAllByRole<HTMLButtonElement>("button").filter(button => button.disabled)).toEqual([]);
+  expect(screen.queryByText(/drop a single PDF/)).toBeNull();
+});
+
+it("keeps the operation when a PDF is added or removed", async () => {
+  await open([A], "merge");
+  await pick(/^Split/);
+  await load([A, B]);
+  expect(operation()).toEqual([expect.stringMatching(/^Split/)]);
+  await click("Remove a.pdf");
+  expect(operation()).toEqual([expect.stringMatching(/^Split/)]);
+  expect(screen.queryByRole("button", { name: "a.pdf" })).toBeNull();
+});
+
+it("finishing one PDF keeps the others, their settings and older groups' drafts", async () => {
+  const kept = [key("pdf-source", B, "compress", "PdfFlow.quality"), key("pdf", A, B, "PdfFlow.quality"), key("pdf", A, "PdfFlow.quality")];
+  kept.forEach(saved => saveDraft(saved, "printer"));
+  saveDraft(key("pdf-source", A, "compress", "PdfFlow.quality"), "screen");
+  await open([A, B]);
+  await click("a.pdf");
+  await click("Compress PDF");
+  expect(done).toHaveBeenCalledWith([A]);
+  expect(screen.getByRole("button", { name: "b.pdf" })).toBeTruthy();
+  const now = entries();
+  kept.forEach(saved => expect(now[saved]?.value).toBe("printer"));
+  expect(now[key("pdf-source", A, "compress", "PdfFlow.quality")]).toBeUndefined();
+});
+
+it("keeps the picked images when the PDF list changes", async () => {
+  mocks.open.mockResolvedValue(["/one.png"]);
+  await open([A], "images_to_pdf");
+  await click("Pick images…");
+  await load([A, B]);
+  expect(screen.getByText("one.png")).toBeTruthy();
+  expect(screen.getByText("Uses the images you pick below, not the PDFs above")).toBeTruthy();
+});
+
+it("opens an older group with the operation and images saved for exactly that group", async () => {
+  saveDraft(key("pdf", A, B, "PdfFlow.op"), "images_to_pdf");
+  saveDraft(key("pdf", A, B, "ImagesToPdfFlow.images"), ["/old.png"]);
+  await open([B, A]);
+  expect(operation()).toEqual([expect.stringMatching(/^Images to PDF/)]);
+  expect(screen.getByText("old.png")).toBeTruthy();
+  expect(entries()[key("pdf", A, B, "ImagesToPdfFlow.images")]?.value).toEqual(["/old.png"]);
+});
+
+it("does not switch to an older group's Merge when a PDF is added", async () => {
+  saveDraft(key("pdf", A, B, "PdfFlow.op"), "merge");
+  await open([A]);
+  await load([A, B]);
+  expect(operation()).toEqual([expect.stringMatching(/^Compress/)]);
+  expect(entries()[OP]?.value).toBe("compress");
+});
+
+it("brings back a PDF's older settings after a restart in which only its defaults were shown", async () => {
+  const older = { [key("pdf", A, "PdfFlow.quality")]: { value: "printer" } };
+  window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ version: 2, entries: older }));
+  const launch = async (files: string[]) => {
+    cleanup();
+    vi.resetModules();
+    const { default: Flow } = await import("../PdfFlow");
+    const store = await import("@/store/workspaceDrafts");
+    await act(async () => { render(<MemoryRouter><store.WorkspaceDraftProvider tool="compress"><Flow files={files} defaultOp="compress" onFilesChanged={() => {}} onDone={() => {}} /></store.WorkspaceDraftProvider></MemoryRouter>); });
+  };
+  const printer = () => screen.getByRole("radio", { name: /Printer/ }).getAttribute("aria-checked");
+  await launch([A, B]);
+  await click("a.pdf");
+  expect(printer()).toBe("false");
+  await pick(/^Images to PDF/);
+  await launch([A]);
+  await pick(/^Compress/);
+  expect(printer()).toBe("true");
+});
+
+it("keeps the PDF when the operation changes while its job is being queued", async () => {
+  const finish = heldRun();
+  await open([A, B]);
+  await click("Compress PDF");
+  await pick(/^Split/);
+  await finish();
+  expect(done).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "b.pdf" })).toBeTruthy();
+});
+
+it("finishes the submitted PDF when another one is selected meanwhile", async () => {
+  const finish = heldRun();
+  await open([A, B]);
+  await click("Compress PDF");
+  await click("a.pdf");
+  await finish();
+  expect(done.mock.calls).toEqual([[[B]]]);
+  expect(pressed("a.pdf")).toBe("true");
+});
+
+it.each(["compress", "merge"] as const)("keeps a PDF removed and added again while %s is being queued", async op => {
+  const finish = heldRun();
+  await open([A, B], op);
+  await click(op === "merge" ? "Merge PDFs" : "Compress PDF");
+  act(() => forgetWorkspaceSource("compress", B));
+  await load([A]);
+  await load([A, B]);
+  await finish();
+  expect(done).not.toHaveBeenCalled();
+});
+
+it("a finished merge removes only the PDFs it was given", async () => {
+  const finish = heldRun();
+  await open([A, B], "merge");
+  expect(screen.getByText("Merges every PDF in this order")).toBeTruthy();
+  await click("Merge PDFs");
+  await load([A, B, C]);
+  await finish();
+  expect(done.mock.calls).toEqual([[[A, B]]]);
+});
+
+it("keeps the selected PDF when the merge order changes", async () => {
+  await open([A, B], "merge");
+  const rows = screen.getAllByRole("listitem");
+  fireEvent.dragStart(rows[1]);
+  await act(async () => { fireEvent.drop(rows[0]); });
+  await pick(/^Compress/);
+  expect(screen.getByText("Applies to b.pdf")).toBeTruthy();
+});
+
+it.each(["compress", "merge"] as const)("tells PDFs with the same name apart in %s", async op => {
+  await open(["/x/a.pdf", "/y/a.pdf", B], op);
+  expect(screen.getByRole("button", { name: "Remove /x/a.pdf" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove /y/a.pdf" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove b.pdf" })).toBeTruthy();
+});
+
+it.each([
+  ["reorder", "PdfReorderFlow.pages", [{ originalPage: 2, deleted: false, rotation: null }, { originalPage: 1, deleted: false, rotation: null }]],
+  ["delete_pages", "PdfDeleteFlow.pages", [{ originalPage: 1, deleted: true, rotation: null }, { originalPage: 2, deleted: false, rotation: null }]],
+  ["rotate", "PdfRotateFlow.pages", [{ originalPage: 1, deleted: false, rotation: "cw90" }]],
+] as const)("does not let %s run when the PDF's pages could not be read", async (op, slot, pages) => {
+  saveDraft(key("pdf-source", A, op, slot), pages);
+  mocks.probe.mockRejectedValue(new Error("no pages read"));
+  await open([A], op);
+  expect(screen.getByText(/no pages read/)).toBeTruthy();
+  const buttons = screen.getAllByRole<HTMLButtonElement>("button").filter(button => !button.hasAttribute("aria-pressed") && /^(Apply|Save|Delete|Rotate|Reorder)/.test(button.textContent ?? ""));
+  expect(buttons.length).toBeGreaterThan(0);
+  expect(buttons.filter(button => !button.disabled).map(button => button.textContent)).toEqual([]);
+});
+
+it("reads images with an installed language without saving it as your choice", async () => {
+  languages("pol");
+  mocks.open.mockResolvedValue(["/one.png"]);
+  await open([A], "image_ocr");
+  await click("Pick images…");
+  await waitFor(() => expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("pol"));
+  expect(entries()[key("pdf-images", "ImageOcrFlow.lang")]?.value).toBe("eng");
+  await click("Run OCR");
+  expect(submitted()).toContain("pol");
+});

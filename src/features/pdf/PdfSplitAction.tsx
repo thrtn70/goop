@@ -8,16 +8,16 @@ import PdfSplitEditor from "./PdfSplitEditor";
 import { usePdfPageCount } from "./usePdfPageCount";
 import { usePdfRun } from "./usePdfRun";
 
-export default function PdfSplitAction({ files, onDone }: { files: string[]; onDone: () => void }) {
+export default function PdfSplitAction({ file, onDone }: { file: string; onDone: () => void }) {
   const [ranges, setRanges] = useWorkspaceDraftState<PageRange[]>("PdfFlow.ranges", []);
   const [rangesValid, setRangesValid] = useState(false);
   const { busy, error, setError, run } = usePdfRun("split", onDone);
-  const totalPages = usePdfPageCount(files, setError);
+  const totalPages = usePdfPageCount(file, setError);
 
   const split = () => run(async () => {
     const dir = await open({ directory: true, title: "Choose output folder" });
     if (typeof dir !== "string") return false;
-    await api.pdf.run(pdfSplit(files[0], ranges, dir));
+    await api.pdf.run(pdfSplit(file, ranges, dir));
     return true;
   });
 

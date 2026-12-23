@@ -18,15 +18,14 @@ export const isSourceOperation = (op: PdfOperationKind): op is PdfSourceOperatio
 
 interface PdfSourceOperationProps {
   op: PdfSourceOperationKind;
-  files: string[];
+  file: string;
   onDone: () => void;
 }
 
-export default function PdfSourceOperation({ op, files, onDone }: PdfSourceOperationProps) {
-  const file = files[0];
+export default function PdfSourceOperation({ op, file, onDone }: PdfSourceOperationProps) {
   switch (op) {
-    case "split": return <PdfSplitAction files={files} onDone={onDone} />;
-    case "compress": return <PdfCompressAction files={files} onDone={onDone} />;
+    case "split": return <PdfSplitAction file={file} onDone={onDone} />;
+    case "compress": return <PdfCompressAction file={file} onDone={onDone} />;
     case "reorder": return <PdfReorderFlow file={file} onDone={onDone} />;
     case "delete_pages": return <PdfDeleteFlow file={file} onDone={onDone} />;
     case "rotate": return <PdfRotateFlow file={file} onDone={onDone} />;

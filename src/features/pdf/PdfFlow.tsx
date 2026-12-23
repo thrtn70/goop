@@ -1,53 +1,80 @@
-import { clearWorkspaceDrafts, useWorkspaceDraftState, useWorkspaceTool, withWorkspaceDrafts, WorkspaceDraftProvider } from "@/store/workspaceDrafts";
-import { useEffect } from "react";
+import { choosePdf, useSelectedPdf } from "@/store/pdfSelection";
+import { clearWorkspaceDrafts, retireWorkspaceCompletion, useWorkspaceDraftState, useWorkspaceTool, withWorkspaceDrafts, WorkspaceDraftProvider } from "@/store/workspaceDrafts";
 import PdfOperationPicker, { type PdfOperationKind } from "./PdfOperationPicker";
 import PdfMergeList from "./PdfMergeList";
 import PdfMergeAction from "./PdfMergeAction";
-import PdfSourceOperation, { isSourceOperation } from "./PdfSourceOperation";
+import PdfSourceList from "./PdfSourceList";
+import PdfSourceOperation, { isSourceOperation, type PdfSourceOperationKind } from "./PdfSourceOperation";
 import ImagesToPdfFlow from "./ImagesToPdfFlow";
 import ImageOcrFlow from "./ImageOcrFlow";
-import { basename } from "./pdfNames";
+import { displayNames } from "./pdfNames";
 
-// One draft scope per loaded PDF set, and one per PDF and operation.
+// Merge settings belong to the loaded set, page settings to one PDF and
+// operation, and the image operations to neither.
 const SET_SCOPE = "pdf";
 const SOURCE_SCOPE = "pdf-source";
+const IMAGES_SCOPE = "pdf-images";
+// The slots the PDF forms own in a set scope older Goop versions shared with the image forms.
+const PDF_SLOTS = ["Pdf"];
+
+const setScope = (files: readonly string[]) => [SET_SCOPE, ...[...files].sort()];
 
 interface PdfFlowProps {
   files: string[];
   onFilesChanged: (files: string[]) => void;
-  onDone: () => void;
+  /** Receives the PDFs the finished operation was given. */
+  onDone: (finished: string[]) => void;
   /** Initial operation. Useful when the host page implies the action
    *  (e.g. CompressPage routes PDFs in here with `compress` preselected). */
   defaultOp?: PdfOperationKind;
 }
 
+interface SourceFormProps {
+  file: string;
+  op: PdfSourceOperationKind;
+  /** Older Goop versions kept one PDF's settings under a set of just that PDF. */
+  alone: boolean;
+  onDone: () => void;
+}
+
+function SourceForm({ file, op, alone, onDone }: SourceFormProps) {
+  return (
+    <WorkspaceDraftProvider scope={[op]} legacyScope={alone ? setScope([file]) : undefined}>
+      <PdfSourceOperation op={op} file={file} onDone={onDone} />
+    </WorkspaceDraftProvider>
+  );
+}
+
+const SourceOperation = withWorkspaceDrafts(SourceForm, undefined, props => [SOURCE_SCOPE, props.file]);
+const MergeOperation = withWorkspaceDrafts(PdfMergeAction, undefined, props => setScope(props.files), PDF_SLOTS);
+
 // Images to PDF and image OCR take their own images as input, so finishing one
 // must not retire the PDFs loaded in the host page.
 function keepHostPdfs(): void {}
 
-function PdfFlow({
-  files,
-  onFilesChanged,
-  onDone,
-  defaultOp = "merge",
-}: PdfFlowProps) {
+export default function PdfFlow({ files, onFilesChanged, onDone, defaultOp = "merge" }: PdfFlowProps) {
   const tool = useWorkspaceTool();
-  // Resolve the initial op against the multi-file constraint so a host page
-  // that requests `compress` for two PDFs doesn't silently flip to `merge`
-  // on the first render via the auto-switch effect below. images_to_pdf
-  // and image_ocr accept multi-file (in fact they ignore any dropped PDFs
-  // and use their own image picker), so they're treated alongside merge.
-  const initialOp: PdfOperationKind =
-    files.length > 1 && isSourceOperation(defaultOp) ? "merge" : defaultOp;
-  const [op, setOp] = useWorkspaceDraftState<PdfOperationKind>("PdfFlow.op", initialOp);
-  const multiFile = files.length > 1;
+  const [op, setOp] = useWorkspaceDraftState<PdfOperationKind>("PdfFlow.op", defaultOp, setScope(files));
+  const selected = useSelectedPdf(tool, files);
+  const alone = files.length === 1;
+  const remove = (path: string) => onFilesChanged(files.filter(file => file !== path));
 
-  // Auto-switch operation when the file count changes so we never land in
-  // an illegal state. merge / images_to_pdf / image_ocr accept multi-file
-  // selections; everything else needs a single PDF.
-  useEffect(() => {
-    if (multiFile && isSourceOperation(op)) setOp("merge");
-  }, [multiFile, op, setOp]);
+  function chooseOperation(next: PdfOperationKind) {
+    if (next === op) return;
+    retireWorkspaceCompletion(tool, [SET_SCOPE]);
+    retireWorkspaceCompletion(tool, [SOURCE_SCOPE]);
+    setOp(next);
+  }
+
+  function reorder(next: string[]) {
+    choosePdf(tool, selected);
+    onFilesChanged(next);
+  }
+
+  function finishSource() {
+    if (alone) clearWorkspaceDrafts(tool, setScope([selected]), PDF_SLOTS);
+    onDone([selected]);
+  }
 
   return (
     <div className="flex flex-col gap-4 p-3">
@@ -56,55 +83,32 @@ function PdfFlow({
       </div>
 
       {op === "merge" ? (
-        <PdfMergeList
-          files={files}
-          onReorder={onFilesChanged}
-          onRemove={(p) => onFilesChanged(files.filter((f) => f !== p))}
-        />
+        <PdfMergeList files={files} onReorder={reorder} onRemove={remove} />
       ) : (
-        <ul className="flex flex-col gap-1 text-sm text-fg-secondary">
-          {files.map((p) => (
-            <li
-              key={p}
-              className="flex items-center gap-2 rounded-md border border-subtle bg-surface-1 px-3 py-2"
-            >
-              <span className="flex-1 truncate text-fg" title={p}>
-                {basename(p)}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <PdfSourceList files={files} selected={selected} onSelect={path => choosePdf(tool, path)} onRemove={remove} />
       )}
 
+      <p className="text-xs text-fg-secondary" role="status">
+        {op === "merge"
+          ? "Merges every PDF in this order"
+          : isSourceOperation(op)
+            ? `Applies to ${displayNames(files).get(selected) ?? ""}`
+            : "Uses the images you pick below, not the PDFs above"}
+      </p>
+
       <div className="mt-2">
-        <PdfOperationPicker selected={op} onSelect={setOp} multiFile={multiFile} />
+        <PdfOperationPicker selected={op} onSelect={chooseOperation} />
       </div>
 
-      {op === "merge" && <PdfMergeAction files={files} onDone={onDone} />}
-      {op === "images_to_pdf" && <ImagesToPdfFlow onDone={keepHostPdfs} />}
-      {op === "image_ocr" && <ImageOcrFlow onDone={keepHostPdfs} />}
-      {files.length === 1 && isSourceOperation(op) && (
-        <WorkspaceDraftProvider
-          tool={tool}
-          scope={[SOURCE_SCOPE, files[0], op]}
-          sourcePaths={files}
-          legacyScope={[SET_SCOPE, files[0]]}
-        >
-          <PdfSourceOperation op={op} files={files} onDone={onDone} />
+      {op === "merge" && <MergeOperation files={files} onDone={() => onDone(files)} />}
+      {(op === "images_to_pdf" || op === "image_ocr") && (
+        <WorkspaceDraftProvider scope={[IMAGES_SCOPE]} legacyScope={setScope(files)}>
+          {op === "images_to_pdf" ? <ImagesToPdfFlow onDone={keepHostPdfs} /> : <ImageOcrFlow onDone={keepHostPdfs} />}
         </WorkspaceDraftProvider>
+      )}
+      {selected !== "" && isSourceOperation(op) && (
+        <SourceOperation key={selected} file={selected} op={op} alone={alone} onDone={finishSource} />
       )}
     </div>
   );
-}
-
-const SetScopedPdfFlow = withWorkspaceDrafts(PdfFlow, undefined, props => [SET_SCOPE, ...props.files.slice().sort()]);
-
-export default function PdfFlowHost(props: PdfFlowProps) {
-  const tool = useWorkspaceTool();
-  const { files, onDone } = props;
-  const finishSource = () => {
-    if (files.length === 1) clearWorkspaceDrafts(tool, [SOURCE_SCOPE, files[0]]);
-    onDone();
-  };
-  return <SetScopedPdfFlow {...props} onDone={finishSource} />;
 }
