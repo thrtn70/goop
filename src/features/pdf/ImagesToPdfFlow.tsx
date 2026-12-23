@@ -7,6 +7,7 @@ import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { api, pdfImagesToPdf } from "@/ipc/commands";
 import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
+import { usePdfFailure } from "./usePdfFailure";
 
 interface ImagesToPdfFlowProps {
   onDone: () => void;
@@ -38,6 +39,7 @@ function ImagesToPdfFlowOperation({onDone, images, setImages}: ImagesToPdfFlowPr
   const enqueueToast = useAppStore((s) => s.enqueueToast);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("ImagesToPdfFlow.error", null);
+  const fail = usePdfFailure(`the PDF of ${images.length} image${images.length === 1 ? "" : "s"}`, setError);
 
   async function handlePick() {
     setError(null);
@@ -123,7 +125,7 @@ function ImagesToPdfFlowOperation({onDone, images, setImages}: ImagesToPdfFlowPr
       enqueueToast({ variant: "success", title: "Images to PDF queued" });
       onDone();
     } catch (e) {
-      setError(formatError(e));
+      fail(e);
     } finally {
       finish();
     }

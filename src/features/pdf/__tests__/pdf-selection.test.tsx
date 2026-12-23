@@ -271,6 +271,23 @@ it("says a merge failed when another operation is on screen", async () => {
   expect(errorToasts()).toEqual([["Couldn't queue the merge of 2 PDFs", expect.stringContaining("disk full")]]);
 });
 
+it.each([
+  ["images_to_pdf", "Combine 1 image into PDF", "Couldn't queue the PDF of 1 image"],
+  ["image_ocr", "Run OCR", "Couldn't queue text recognition of 1 image"],
+] as const)("says %s failed when an image is added while it is being queued", async (op, button, title) => {
+  mocks.open.mockResolvedValue(["/one.png"]);
+  const fail = failingRun();
+  await open([A], op);
+  await click("Pick images…");
+  await click(button);
+  expect(mocks.run).toHaveBeenCalledTimes(1);
+  mocks.open.mockResolvedValue(["/two.png"]);
+  await click("Add more…");
+  await fail();
+  expect(errorToasts()).toEqual([[title, expect.stringContaining("disk full")]]);
+  expect(done).not.toHaveBeenCalled();
+});
+
 it("does not add blank pages to a PDF whose pages could not be read", async () => {
   saveDraft(key("pdf-source", A, "insert_blank", "PdfInsertBlankFlow.positions"), [1]);
   mocks.probe.mockRejectedValue(new Error("no pages read"));

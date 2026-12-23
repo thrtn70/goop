@@ -9,6 +9,7 @@ import { X } from "lucide-react";
 import { api, pdfImageOcr } from "@/ipc/commands";
 import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
+import { usePdfFailure } from "./usePdfFailure";
 import type { IpcLanguagePack } from "@/ipc/commands";
 import type { ImageOcrOutput } from "@/types";
 
@@ -42,6 +43,7 @@ function ImageOcrFlowOperation({onDone, images, setImages, outputKind, setOutput
   // The saved choice may no longer be installed; show and run the first that is.
   const usedLang = installed.length === 0 || installed.some(l => l.code === lang) ? lang : installed[0].code;
   const [error, setError] = useWorkspaceOutcomeState<string | null>("ImageOcrFlow.error", null);
+  const fail = usePdfFailure(`text recognition of ${images.length} image${images.length === 1 ? "" : "s"}`, setError);
 
   useEffect(() => {
     let cancelled = false;
@@ -107,7 +109,7 @@ function ImageOcrFlowOperation({onDone, images, setImages, outputKind, setOutput
       enqueueToast({ variant: "success", title: "Image OCR queued" });
       onDone();
     } catch (e) {
-      setError(formatError(e));
+      fail(e);
     } finally {
       finish();
     }
