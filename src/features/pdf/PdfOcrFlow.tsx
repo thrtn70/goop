@@ -8,6 +8,7 @@ import { api, pdfOcr } from "@/ipc/commands";
 import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
 import type { IpcLanguagePack } from "@/ipc/commands";
+import { DEFAULT_LANGUAGE } from "./pdfDrafts";
 import { usePdfFailure } from "./usePdfFailure";
 
 interface PdfOcrFlowProps {
@@ -38,7 +39,7 @@ export default function PdfOcrFlow({ file, onDone }: PdfOcrFlowProps) {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
   const navigate = useNavigate();
   const [installed, setInstalled] = useState<IpcLanguagePack[]>([]);
-  const [lang, setLang] = useWorkspaceDraftState<string>("PdfOcrFlow.lang", "eng");
+  const [lang, setLang] = useWorkspaceDraftState<string>("PdfOcrFlow.lang", DEFAULT_LANGUAGE);
   const [loadingLangs, setLoadingLangs] = useState<boolean>(true);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfOcrFlow.error", null);

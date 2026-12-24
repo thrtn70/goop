@@ -4,12 +4,13 @@ import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
 import type { PdfQuality } from "@/types";
 import PdfCompressPicker from "./PdfCompressPicker";
 import PdfRunRow from "./PdfRunRow";
+import { DEFAULT_QUALITY } from "./pdfDrafts";
 import { basename, stemOf } from "./pdfNames";
 import { usePdfPageCount } from "./usePdfPageCount";
 import { usePdfRun } from "./usePdfRun";
 
 export default function PdfCompressAction({ file, onDone }: { file: string; onDone: () => void }) {
-  const [quality, setQuality] = useWorkspaceDraftState<PdfQuality>("PdfFlow.quality", "ebook");
+  const [quality, setQuality] = useWorkspaceDraftState<PdfQuality>("PdfFlow.quality", DEFAULT_QUALITY);
   const { busy, error, setError, run } = usePdfRun("compress", basename(file), onDone);
   usePdfPageCount(file, setError);
 

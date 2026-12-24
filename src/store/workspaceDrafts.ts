@@ -805,6 +805,8 @@ export function useWorkspaceScope() { return useContext(ScopeContext); }
 
 /** Parent readiness also observes forms whose inspector is currently unmounted. */
 export function useWorkspaceDraftEntries() { return useDraftStore(state => state.entries); }
+/** The drafts now, for a callback that outlives the render it came from. */
+export function getWorkspaceDraftEntries() { return useDraftStore.getState().entries; }
 /** Calls the listener with the drafts after every change, for checks outside React. */
 export function subscribeWorkspaceDraftEntries(listener: (entries: Record<string, DraftEntry>) => void) {
   return useDraftStore.subscribe((state, previous) => { if (state.entries !== previous.entries) listener(state.entries); });

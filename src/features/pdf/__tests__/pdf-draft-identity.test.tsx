@@ -101,7 +101,7 @@ it("keeps Split and Extract page text apart", async () => {
   expect(entries()[newKey(A, "extract_pages", "PdfExtractFlow", A, "PdfSplitEditor.input")]?.value).toBe("5");
 });
 
-it("clears both copies for a PDF whose job was queued", async () => {
+it("clears both copies of the queued operation only", async () => {
   saveDraft(oldKey([A], "PdfFlow.quality"), "printer");
   saveDraft(oldKey([A], "PdfMetadataForm.title"), "Old title");
   saveDraft(newKey(A, "set_metadata", "PdfMetadataForm.title"), "Title");
@@ -111,7 +111,7 @@ it("clears both copies for a PDF whose job was queued", async () => {
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Compress PDF" })); });
   expect(mocks.run).toHaveBeenCalledTimes(1);
   expect(done).toHaveBeenCalledTimes(1);
-  expect(Object.keys(entries()).filter(key => key.includes(A))).toEqual([]);
+  expect(Object.keys(entries()).filter(key => key.includes(A)).sort()).toEqual([oldKey([A], "PdfMetadataForm.title"), newKey(A, "set_metadata", "PdfMetadataForm.title")].sort());
   expect(entries()[newKey(B, "compress", "PdfFlow.quality")]?.value).toBe("screen");
 });
 
