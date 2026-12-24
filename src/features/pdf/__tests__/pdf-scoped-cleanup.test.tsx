@@ -34,13 +34,13 @@ const alone = (file: string, ...rest: string[]) => key("pdf", file, ...rest);
 const SPLIT_A = source(A, "split", "PdfSplitEditor.input");
 const QUALITY_A = source(A, "compress", "PdfFlow.quality");
 const entries = () => renderHook(() => useWorkspaceDraftEntries()).result.current;
-function saveDraft(saved: string, value: unknown) {
+function saveDraft(saved: string, value: unknown, before: unknown = value === "" ? "x" : value) {
   const [, ...parts] = JSON.parse(saved) as string[];
   const slot = parts.pop()!;
   const wrapper = ({ children }: { children: ReactNode }) => <WorkspaceDraftProvider tool="compress" scope={parts}>{children}</WorkspaceDraftProvider>;
   const field = renderHook(() => useWorkspaceDraftState<unknown>(slot, value), { wrapper });
-  // Emptied text is an edit, unlike the empty text a form starts with.
-  if (value === "") act(() => field.result.current[1]("x"));
+  // A value changed from another one is an edit, unlike the one a form starts with.
+  act(() => field.result.current[1](before));
   act(() => field.result.current[1](value));
   field.unmount();
 }
@@ -155,6 +155,21 @@ it("ignores an old setting whose newer copy was put back to the default", async 
   await open([A]);
   await click("Compress PDF");
   expect(screen.queryByLabelText("PDF operation")).toBeNull();
+  await act(async () => setFiles([A]));
+  await pick(/^Split/);
+  expect(ranges().value).toBe("");
+});
+
+it("queues the default chosen over an old setting after a merge and adding the PDF again", async () => {
+  saveDraft(alone(A, "PdfFlow.quality"), "printer");
+  saveDraft(QUALITY_A, "ebook", "printer");
+  await open([A], "merge");
+  await click("Merge PDFs");
+  expect(screen.queryByLabelText("PDF operation")).toBeNull();
+  await act(async () => setFiles([A]));
+  await pick(/^Compress/);
+  await click("Compress PDF");
+  expect(JSON.stringify(mocks.run.mock.lastCall)).toContain('"ebook"');
 });
 
 it("a finished merge keeps only the PDFs with other edits", async () => {
@@ -251,6 +266,20 @@ it("keeps older settings that differ from the ones queued beside another PDF", a
   await click("Split PDF");
   expect(loaded("a.pdf")).toBe(false);
   expect(entries()[alone(A, "PdfSplitEditor.input")]?.value).toBe("2-3");
+});
+
+it("keeps every older setting of an operation when one differs from what was queued beside another PDF", async () => {
+  const [format, dpi] = ["PdfToImagesFlow.format", "PdfToImagesFlow.dpi"];
+  saveDraft(alone(A, format), "jpeg");
+  saveDraft(alone(A, dpi), 300);
+  saveDraft(source(A, "extract_images", format), "jpeg", "png");
+  saveDraft(source(A, "extract_images", dpi), 200, 150);
+  await open([A, B], "extract_images");
+  await click("a.pdf");
+  await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Extract images" }).at(-1)!); });
+  expect(mocks.run).toHaveBeenCalledTimes(1);
+  expect(entries()[alone(A, format)]?.value).toBe("jpeg");
+  expect(entries()[alone(A, dpi)]?.value).toBe(300);
 });
 
 it("keeps the PDF for older settings behind a default that was only shown", async () => {

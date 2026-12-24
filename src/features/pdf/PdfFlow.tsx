@@ -9,7 +9,7 @@ import ImagesToPdfFlow from "./ImagesToPdfFlow";
 import ImageOcrFlow from "./ImageOcrFlow";
 import PdfKeptNote from "./PdfKeptNote";
 import { displayNames } from "./pdfNames";
-import { IMAGES_SCOPE, MERGE_SLOTS, OLD_SLOTS, SET_SCOPE, setScope, SOURCE_SCOPE, submittedOldSettings, unfinishedOperations } from "./pdfDrafts";
+import { hidesOldSettings, IMAGES_SCOPE, MERGE_SLOTS, OLD_SLOTS, SET_SCOPE, setScope, SOURCE_SCOPE, submittedOldSettings, unfinishedOperations } from "./pdfDrafts";
 
 interface PdfFlowProps {
   files: string[];
@@ -70,7 +70,7 @@ export default function PdfFlow({ files, onFilesChanged, onDone, defaultOp = "me
     const stay = finished.filter(path => unfinishedOperations(drafts, tool, path, alone).length > 0);
     keepPdfs(tool, finished, stay);
     const leave = finished.filter(path => !stay.includes(path));
-    leave.forEach(path => clearWorkspaceDrafts(tool, [SOURCE_SCOPE, path]));
+    leave.filter(path => !hidesOldSettings(drafts, tool, path)).forEach(path => clearWorkspaceDrafts(tool, [SOURCE_SCOPE, path]));
     onDone(leave);
   }
 

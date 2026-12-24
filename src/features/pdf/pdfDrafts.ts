@@ -87,6 +87,10 @@ export function unfinishedOperations(entries: DraftEntries, tool: WorkspaceTool,
   return OPERATIONS.filter(op => found.has(op));
 }
 
+/** Whether a newer edit on this PDF replaces an older setting, which would come back without it. */
+export const hidesOldSettings = (entries: DraftEntries, tool: WorkspaceTool, file: string) =>
+  oldSettings(entries, tool, file).some(({ copy }) => copy !== undefined);
+
 /** Whether the submitted settings are the older ones, which would otherwise come back once the PDF is alone. */
 export const submittedOldSettings = (submitted: DraftEntries, tool: WorkspaceTool, file: string, op: PdfSourceOperationKind) =>
   oldSettings(submitted, tool, file).filter(setting => setting.op === op)
