@@ -19,6 +19,7 @@ function mergePages(intent: PageIntent[], loaded: PageState[]): PageState[] {
 /**
  * Keep edits, not thumbnails, while the active route reloads page previews.
  * Loading a PDF's pages is not an edit, so only `setPages` writes the draft.
+ * `ready` stays false when the PDF's pages could not be read.
  */
 export function usePdfPageDrafts(slot: string) {
   const [intent, setIntent] = useWorkspaceDraftState<PageIntent[]>(slot, []);
@@ -27,5 +28,5 @@ export function usePdfPageDrafts(slot: string) {
   const setPages: Dispatch<SetStateAction<PageState[]>> = useCallback(next => {
     setIntent(current => (typeof next === "function" ? next(mergePages(current, loaded)) : next).map(intentOf));
   }, [setIntent, loaded]);
-  return { pages, setPages, loadPages };
+  return { pages, setPages, loadPages, ready: loaded.length > 0 };
 }

@@ -9,6 +9,7 @@ import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
 import PdfSplitEditor from "./PdfSplitEditor";
 import type { PageRange } from "@/types";
+import { usePdfFailure } from "./usePdfFailure";
 
 interface PdfExtractFlowProps {
   file: string;
@@ -35,6 +36,7 @@ function PdfExtractFlow({ file, onDone }: PdfExtractFlowProps) {
   const [rangesValid, setRangesValid] = useState(false);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfExtractFlow.error", null);
+  const fail = usePdfFailure(basename(file), setError);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,7 +75,7 @@ function PdfExtractFlow({ file, onDone }: PdfExtractFlowProps) {
       enqueueToast({ variant: "success", title: "PDF extract queued" });
       onDone();
     } catch (e) {
-      setError(formatError(e));
+      fail(e);
     } finally {
       finish();
     }

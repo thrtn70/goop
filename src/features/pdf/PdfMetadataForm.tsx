@@ -4,9 +4,9 @@ import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
 import { useId } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { api, pdfSetMetadata } from "@/ipc/commands";
-import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
 import type { PdfMetadata } from "@/types";
+import { usePdfFailure } from "./usePdfFailure";
 
 interface PdfMetadataFormProps {
   file: string;
@@ -31,6 +31,7 @@ export default function PdfMetadataForm({ file, onDone }: PdfMetadataFormProps) 
   const [keywords, setKeywords] = useWorkspaceDraftState<string>("PdfMetadataForm.keywords", "");
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfMetadataForm.error", null);
+  const fail = usePdfFailure(basename(file), setError);
 
   const titleId = useId();
   const authorId = useId();
@@ -68,7 +69,7 @@ export default function PdfMetadataForm({ file, onDone }: PdfMetadataFormProps) 
       enqueueToast({ variant: "success", title: "PDF metadata queued" });
       onDone();
     } catch (e) {
-      setError(formatError(e));
+      fail(e);
     } finally {
       finish();
     }

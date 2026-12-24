@@ -9,6 +9,7 @@ import { X } from "lucide-react";
 import { api, pdfImageOcr } from "@/ipc/commands";
 import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
+import { usePdfFailure } from "./usePdfFailure";
 import type { IpcLanguagePack } from "@/ipc/commands";
 import type { ImageOcrOutput } from "@/types";
 
@@ -39,7 +40,10 @@ function ImageOcrFlowOperation({onDone, images, setImages, outputKind, setOutput
   const [installed, setInstalled] = useState<IpcLanguagePack[]>([]);
   const [loadingLangs, setLoadingLangs] = useState<boolean>(true);
   const { busy, begin } = useWorkspaceOperation();
+  // The saved choice may no longer be installed; show and run the first that is.
+  const usedLang = installed.length === 0 || installed.some(l => l.code === lang) ? lang : installed[0].code;
   const [error, setError] = useWorkspaceOutcomeState<string | null>("ImageOcrFlow.error", null);
+  const fail = usePdfFailure(`text recognition of ${images.length} image${images.length === 1 ? "" : "s"}`, setError);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,9 +52,6 @@ function ImageOcrFlowOperation({onDone, images, setImages, outputKind, setOutput
       .then((langs) => {
         if (cancelled) return;
         setInstalled(langs);
-        if (langs.length > 0 && !langs.some((l) => l.code === lang)) {
-          setLang(langs[0].code);
-        }
       })
       .catch((e) => {
         if (!cancelled) setError(formatError(e));
@@ -104,17 +105,17 @@ function ImageOcrFlowOperation({onDone, images, setImages, outputKind, setOutput
       if (!dest) {
         return;
       }
-      await api.pdf.run(pdfImageOcr(images, dest, outputKind, lang));
+      await api.pdf.run(pdfImageOcr(images, dest, outputKind, usedLang));
       enqueueToast({ variant: "success", title: "Image OCR queued" });
       onDone();
     } catch (e) {
-      setError(formatError(e));
+      fail(e);
     } finally {
       finish();
     }
   }
 
-  const canApply = !busy && images.length > 0 && installed.length > 0 && !!lang;
+  const canApply = !busy && images.length > 0 && installed.length > 0 && !!usedLang;
 
   return (
     <div className="flex flex-col gap-3">
@@ -205,7 +206,7 @@ function ImageOcrFlowOperation({onDone, images, setImages, outputKind, setOutput
           </p>
         ) : (
           <select
-            value={lang}
+            value={usedLang}
             onChange={(e) => setLang(e.target.value)}
             className="rounded-md border border-subtle bg-surface-2 px-3 py-1.5 text-sm text-fg"
           >

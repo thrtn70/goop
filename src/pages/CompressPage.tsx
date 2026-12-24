@@ -12,6 +12,8 @@ import {
 import { useSourceInspections, PROBING } from "@/hooks/useSourceInspections";
 import { WorkspaceDraftProvider } from "@/store/workspaceDrafts";
 import { claimWorkspaceFilePicker } from "@/store/workspaceDrafts";
+import { chooseLastPdf } from "@/store/pdfSelection";
+import { usePdfOperationReset } from "@/features/pdf/usePdfOperationReset";
 import { forgetWorkspaceSource } from "@/store/workspaceDrafts";
 import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
@@ -95,6 +97,7 @@ function CompressPage() {
     "CompressPage.pdfs",
     [],
   );
+  usePdfOperationReset("compress", pdfs);
   const [selectedId, setSelectedId] = useWorkspaceDraftState<string | null>(
     "CompressPage.selectedId",
     null,
@@ -150,6 +153,7 @@ function CompressPage() {
     (paths: string[]) => {
       const pdfPaths = paths.filter(isPdf);
       const mediaPaths = paths.filter((p) => !isPdf(p));
+      chooseLastPdf("compress", pdfPaths);
       if (pdfPaths.length > 0) {
         setPdfs((prev) => {
           const existing = new Set(prev);
@@ -188,6 +192,7 @@ function CompressPage() {
     }));
     setFiles(intake.rows);
     setPdfs(intake.pdfs);
+    chooseLastPdf("compress", handoff.items.map(item => item.path).filter(isPdf));
     if (intake.selectId) setSelectedId(intake.selectId);
     setHandoffNote(handoffOutcome("compress", intake.added, intake.existing, handoff.skipped));
     consumedEntry.current = location.key;
@@ -513,7 +518,7 @@ function CompressPage() {
                 .forEach((path) => forgetWorkspaceSource("compress", path));
               setPdfs(next);
             }}
-            onDone={() => setPdfs(current => current.filter(path => !pdfs.includes(path)))}
+            onDone={finished => setPdfs(current => current.filter(path => !finished.includes(path)))}
             defaultOp="compress"
           />
         </section>

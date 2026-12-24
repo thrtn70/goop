@@ -25,6 +25,8 @@ import {
 import { useSourceInspections, PROBING } from "@/hooks/useSourceInspections";
 import { WorkspaceDraftProvider } from "@/store/workspaceDrafts";
 import { claimWorkspaceFilePicker } from "@/store/workspaceDrafts";
+import { chooseLastPdf, useSelectedPdf } from "@/store/pdfSelection";
+import { usePdfOperationReset } from "@/features/pdf/usePdfOperationReset";
 import { forgetWorkspaceSource } from "@/store/workspaceDrafts";
 import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
@@ -124,6 +126,8 @@ function ConvertPage() {
     "ConvertPage.pdfs",
     [],
   );
+  usePdfOperationReset("convert", pdfs);
+  const selectedPdf = useSelectedPdf("convert", pdfs);
   const [selectedId, setSelectedId] = useWorkspaceDraftState<string | null>(
     "ConvertPage.selectedId",
     null,
@@ -408,6 +412,7 @@ function ConvertPage() {
     const intake = intakeHandoff(files, pdfs, items, newConvertRow);
     setFiles(intake.rows);
     setPdfs(intake.pdfs);
+    chooseLastPdf("convert", items.map(item => item.path).filter(isPdf));
     if (intake.selectId) setSelectedId(intake.selectId);
     if (handoff) setHandoffNote(handoffOutcome("convert", intake.added, intake.existing, handoff.skipped));
     // Clear the navigation state so a back/forward doesn't re-seed.
@@ -419,6 +424,7 @@ function ConvertPage() {
     (paths: string[]) => {
       const pdfPaths = paths.filter(isPdf);
       const nonPdfPaths = paths.filter((p) => !isPdf(p));
+      chooseLastPdf("convert", pdfPaths);
       if (pdfPaths.length > 0) {
         setPdfs((prev) => {
           const existing = new Set(prev);
@@ -938,7 +944,7 @@ function ConvertPage() {
       )}
       {pdfs.length > 0 && (
         <section aria-label="PDF operations" className="mt-4">
-          {pdfs.length === 1 && <RecognizeChip path={pdfs[0]} />}
+          <RecognizeChip path={selectedPdf} />
           <PdfFlow
             files={pdfs}
             onFilesChanged={(next) => {
@@ -947,7 +953,7 @@ function ConvertPage() {
                 .forEach((path) => forgetWorkspaceSource("convert", path));
               setPdfs(next);
             }}
-            onDone={() => setPdfs(current => current.filter(path => !pdfs.includes(path)))}
+            onDone={finished => setPdfs(current => current.filter(path => !finished.includes(path)))}
           />
         </section>
       )}

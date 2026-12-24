@@ -43,9 +43,12 @@ export function parseRanges(input: string, totalPages: number): {
   return { ranges: out, error: null };
 }
 
+const sameRanges = (a: PageRange[], b: PageRange[]) =>
+  a.length === b.length && a.every((range, index) => range.start === b[index].start && range.end === b[index].end);
+
 export default function PdfSplitEditor({
   totalPages,
-  ranges: _parentRanges,
+  ranges: parentRanges,
   onChange,
   onValidityChange,
 }: PdfSplitEditorProps) {
@@ -59,9 +62,10 @@ export default function PdfSplitEditor({
     onValidityChange?.(!error);
   }, [error, onValidityChange]);
 
-  // Keep the parent in sync whenever parsing succeeds.
+  // Keep the parent in sync whenever parsing succeeds. Reopening the form reads
+  // the same ranges again; reporting them would count as an edit.
   useMemoEffect(() => {
-    if (!error) onChange(ranges);
+    if (!error && !sameRanges(ranges, parentRanges)) onChange(ranges);
   }, [input, error, ranges, onChange]);
 
   const preview =

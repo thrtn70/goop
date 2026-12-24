@@ -3,9 +3,10 @@ import { useWorkspaceOperation } from "@/store/workspaceOperations";
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, pdfExtractImages } from "@/ipc/commands";
-import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
 import type { PdfImageFormat } from "@/types";
+import { basename } from "./pdfNames";
+import { usePdfFailure } from "./usePdfFailure";
 
 interface PdfToImagesFlowProps {
   file: string;
@@ -28,6 +29,7 @@ export default function PdfToImagesFlow({ file, onDone }: PdfToImagesFlowProps) 
   const [dpi, setDpi] = useWorkspaceDraftState<number>("PdfToImagesFlow.dpi", DPI_DEFAULT);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfToImagesFlow.error", null);
+  const fail = usePdfFailure(basename(file), setError);
 
   async function handleApply() {
     if (busy) return;
@@ -47,7 +49,7 @@ export default function PdfToImagesFlow({ file, onDone }: PdfToImagesFlowProps) 
       enqueueToast({ variant: "success", title: "PDF image extract queued" });
       onDone();
     } catch (e) {
-      setError(formatError(e));
+      fail(e);
     } finally {
       finish();
     }

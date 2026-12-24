@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/ipc/commands";
 import { formatError } from "@/ipc/error";
 
-export function usePdfPageCount(files: string[], setError: (message: string) => void): number {
+export function usePdfPageCount(file: string | null, setError: (message: string) => void): number {
   // A page count belongs to the PDF it was read from; a newer source has none
   // until its own probe returns.
   const [pageCount, setPageCount] = useState<{ path: string; pages: number } | null>(null);
@@ -12,12 +12,11 @@ export function usePdfPageCount(files: string[], setError: (message: string) => 
     // Each selection reads its own count, even when it returns to a PDF that
     // was probed before: the file may have changed in between.
     setPageCount(null);
-    if (files.length !== 1) return;
-    const path = files[0];
+    if (file === null) return;
     void api.pdf
-      .probe(path)
+      .probe(file)
       .then((res) => {
-        if (!cancelled) setPageCount({ path, pages: Number(res.pages) });
+        if (!cancelled) setPageCount({ path: file, pages: Number(res.pages) });
       })
       .catch((e) => {
         if (!cancelled) setError(formatError(e));
@@ -25,7 +24,7 @@ export function usePdfPageCount(files: string[], setError: (message: string) => 
     return () => {
       cancelled = true;
     };
-  }, [files, setError]);
+  }, [file, setError]);
 
-  return files.length === 1 && pageCount?.path === files[0] ? pageCount.pages : 0;
+  return pageCount && pageCount.path === file ? pageCount.pages : 0;
 }

@@ -8,6 +8,7 @@ import { api, pdfOcr } from "@/ipc/commands";
 import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
 import type { IpcLanguagePack } from "@/ipc/commands";
+import { usePdfFailure } from "./usePdfFailure";
 
 interface PdfOcrFlowProps {
   file: string;
@@ -41,6 +42,7 @@ export default function PdfOcrFlow({ file, onDone }: PdfOcrFlowProps) {
   const [loadingLangs, setLoadingLangs] = useState<boolean>(true);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfOcrFlow.error", null);
+  const fail = usePdfFailure(basename(file), setError);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,7 +84,7 @@ export default function PdfOcrFlow({ file, onDone }: PdfOcrFlowProps) {
       enqueueToast({ variant: "success", title: "PDF OCR queued" });
       onDone();
     } catch (e) {
-      setError(formatError(e));
+      fail(e);
     } finally {
       finish();
     }

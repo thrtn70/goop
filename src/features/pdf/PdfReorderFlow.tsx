@@ -8,6 +8,7 @@ import { formatError } from "@/ipc/error";
 import { useAppStore } from "@/store/appStore";
 import PdfPageGrid from "./PdfPageGrid";
 import type { PageState } from "./PdfPageCard";
+import { usePdfFailure } from "./usePdfFailure";
 
 interface PdfReorderFlowProps {
   file: string;
@@ -26,11 +27,12 @@ function stemOf(p: string): string {
 
 export default function PdfReorderFlow({ file, onDone }: PdfReorderFlowProps) {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
-  const { pages, setPages, loadPages } = usePdfPageDrafts("PdfReorderFlow.pages");
+  const { pages, setPages, loadPages, ready } = usePdfPageDrafts("PdfReorderFlow.pages");
   const [initial, setInitial] = useState<PageState[]>([]);
   const [loading, setLoading] = useState(true);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfReorderFlow.error", null);
+  const fail = usePdfFailure(basename(file), setError);
 
   useEffect(() => {
     let cancelled = false;
@@ -61,7 +63,7 @@ export default function PdfReorderFlow({ file, onDone }: PdfReorderFlowProps) {
     };
   }, [file, loadPages, setError]);
 
-  const dirty = pages.some((p, idx) => p.originalPage !== initial[idx]?.originalPage);
+  const dirty = ready && pages.some((p, idx) => p.originalPage !== initial[idx]?.originalPage);
 
   async function handleApply() {
     if (!dirty || pages.length === 0) return;
@@ -81,7 +83,7 @@ export default function PdfReorderFlow({ file, onDone }: PdfReorderFlowProps) {
       enqueueToast({ variant: "success", title: "PDF reorder queued" });
       onDone();
     } catch (e) {
-      setError(formatError(e));
+      fail(e);
     } finally {
       finish();
     }
