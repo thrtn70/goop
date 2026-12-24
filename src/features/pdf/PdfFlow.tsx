@@ -1,5 +1,5 @@
 import { choosePdf, keepPdfs, useSelectedPdf } from "@/store/pdfSelection";
-import { clearWorkspaceDrafts, getWorkspaceDraftEntries, retireWorkspaceCompletion, useWorkspaceDraftState, useWorkspaceTool, withWorkspaceDrafts, WorkspaceDraftProvider } from "@/store/workspaceDrafts";
+import { clearWorkspaceDrafts, getWorkspaceDraftEntries, retireWorkspaceCompletion, useWorkspaceDraftEntries, useWorkspaceDraftState, useWorkspaceTool, withWorkspaceDrafts, WorkspaceDraftProvider } from "@/store/workspaceDrafts";
 import PdfOperationPicker, { type PdfOperationKind } from "./PdfOperationPicker";
 import PdfMergeList from "./PdfMergeList";
 import PdfMergeAction from "./PdfMergeAction";
@@ -9,7 +9,7 @@ import ImagesToPdfFlow from "./ImagesToPdfFlow";
 import ImageOcrFlow from "./ImageOcrFlow";
 import PdfKeptNote from "./PdfKeptNote";
 import { displayNames } from "./pdfNames";
-import { IMAGES_SCOPE, oldSlots, PDF_SLOTS, SET_SCOPE, setScope, SOURCE_SCOPE, unfinishedOperations } from "./pdfDrafts";
+import { IMAGES_SCOPE, MERGE_SLOTS, OLD_SLOTS, SET_SCOPE, setScope, SOURCE_SCOPE, submittedOldSettings, unfinishedOperations } from "./pdfDrafts";
 
 interface PdfFlowProps {
   files: string[];
@@ -38,7 +38,7 @@ function SourceForm({ file, op, alone, onDone }: SourceFormProps) {
 }
 
 const SourceOperation = withWorkspaceDrafts(SourceForm, undefined, props => [props.op]);
-const MergeOperation = withWorkspaceDrafts(PdfMergeAction, undefined, props => setScope(props.files), PDF_SLOTS);
+const MergeOperation = withWorkspaceDrafts(PdfMergeAction, undefined, props => setScope(props.files), MERGE_SLOTS);
 
 // Images to PDF and image OCR take their own images as input, so finishing one
 // must not retire the PDFs loaded in the host page.
@@ -49,6 +49,8 @@ export default function PdfFlow({ files, onFilesChanged, onDone, defaultOp = "me
   const [op, setOp] = useWorkspaceDraftState<PdfOperationKind>("PdfFlow.op", defaultOp, setScope(files));
   const selected = useSelectedPdf(tool, files);
   const alone = files.length === 1;
+  // A form keeps the finish from the render it submitted, so these are the submitted drafts.
+  const submitted = useWorkspaceDraftEntries();
   const remove = (path: string) => onFilesChanged(files.filter(file => file !== path));
 
   function chooseOperation(next: PdfOperationKind) {
@@ -67,11 +69,15 @@ export default function PdfFlow({ files, onFilesChanged, onDone, defaultOp = "me
     const drafts = getWorkspaceDraftEntries();
     const stay = finished.filter(path => unfinishedOperations(drafts, tool, path, alone).length > 0);
     keepPdfs(tool, finished, stay);
-    onDone(finished.filter(path => !stay.includes(path)));
+    const leave = finished.filter(path => !stay.includes(path));
+    leave.forEach(path => clearWorkspaceDrafts(tool, [SOURCE_SCOPE, path]));
+    onDone(leave);
   }
 
   function finishSource(done: PdfSourceOperationKind) {
-    if (alone) clearWorkspaceDrafts(tool, setScope([selected]), oldSlots(done));
+    const old = setScope([selected]);
+    if (alone) clearWorkspaceDrafts(tool, old, ["PdfFlow.op", ...OLD_SLOTS[done]]);
+    else if (submittedOldSettings(submitted, tool, selected, done)) clearWorkspaceDrafts(tool, old, OLD_SLOTS[done]);
     finish([selected]);
   }
 

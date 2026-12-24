@@ -129,6 +129,8 @@ const useDraftStore = create<DraftState>(() => ({
 // Entries this launch created from a form's default. An edit or a saved copy
 // always replaces the entry object, so membership means nobody chose the value.
 const untouchedSeeds = new WeakSet<DraftEntry>();
+/** Whether a form only showed this default, so it replaces no older setting. */
+export const isUntouchedDraft = (entry: DraftEntry) => untouchedSeeds.has(entry);
 // The old key each untouched default was looked up in. Recover drops these
 // defaults: they were made before the old drafts could be read, and keeping one
 // would hide the old draft of this file or of the next one opened.

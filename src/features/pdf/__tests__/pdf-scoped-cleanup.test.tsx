@@ -39,6 +39,8 @@ function saveDraft(saved: string, value: unknown) {
   const slot = parts.pop()!;
   const wrapper = ({ children }: { children: ReactNode }) => <WorkspaceDraftProvider tool="compress" scope={parts}>{children}</WorkspaceDraftProvider>;
   const field = renderHook(() => useWorkspaceDraftState<unknown>(slot, value), { wrapper });
+  // Emptied text is an edit, unlike the empty text a form starts with.
+  if (value === "") act(() => field.result.current[1]("x"));
   act(() => field.result.current[1](value));
   field.unmount();
 }
@@ -57,6 +59,7 @@ const click = (name: string | RegExp) => act(async () => { fireEvent.click(scree
 const pick = (name: RegExp) => act(async () => { fireEvent.click(within(screen.getByLabelText("PDF operation")).getByRole("button", { name })); });
 const loaded = (name: string) => screen.queryByRole("button", { name: `Remove ${name}` }) !== null;
 const note = () => screen.queryByText(/^Other edits kept/)?.textContent ?? null;
+const type = (label: string, value: string) => act(async () => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); });
 const ranges = () => screen.getByLabelText<HTMLInputElement>("Page ranges");
 const page = (originalPage: number, change = {}) => ({ originalPage, deleted: false, rotation: null, ...change });
 
@@ -187,4 +190,79 @@ it("says nothing about edits before a job was queued", async () => {
   saveDraft(SPLIT_A, "2-3");
   await open([A]);
   expect(note()).toBeNull();
+});
+
+it.each<[string, RegExp]>([["Split", /^Split/], ["Extract pages", /^Extract pages/]])("does not keep the PDF for %s text that was cleared again", async (_, operation) => {
+  await open([A]);
+  await pick(operation);
+  await type("Page ranges", "2-3");
+  await type("Page ranges", "");
+  await pick(/^Compress/);
+  await click("Compress PDF");
+  expect(screen.queryByLabelText("PDF operation")).toBeNull();
+});
+
+it("does not keep the PDF for a metadata field with only spaces", async () => {
+  saveDraft(source(A, "set_metadata", "PdfMetadataForm.title"), "  ");
+  await open([A]);
+  await click("Compress PDF");
+  expect(screen.queryByLabelText("PDF operation")).toBeNull();
+});
+
+it("forgets edits put back to their defaults when the PDF leaves", async () => {
+  const title = source(A, "set_metadata", "PdfMetadataForm.title");
+  saveDraft(title, "");
+  saveDraft(source(B, "set_metadata", "PdfMetadataForm.title"), "");
+  await open([A, B]);
+  await click("a.pdf");
+  await click("Compress PDF");
+  expect(loaded("a.pdf")).toBe(false);
+  expect(entries()[title]).toBeUndefined();
+  expect(entries()[source(B, "set_metadata", "PdfMetadataForm.title")]).toBeDefined();
+});
+
+it("keeps older settings when a PDF is merged alone", async () => {
+  saveDraft(alone(A, "PdfSplitEditor.input"), "2-3");
+  await open([A], "merge");
+  await click("Merge PDFs");
+  expect(entries()[alone(A, "PdfSplitEditor.input")]?.value).toBe("2-3");
+  expect(note()).toBe("Other edits kept: a.pdf (Split)");
+});
+
+it("starts from the defaults after older settings were queued beside another PDF", async () => {
+  saveDraft(alone(A, "PdfSplitEditor.input"), "2-3");
+  saveDraft(QUALITY_A, "printer");
+  await open([A], "split");
+  expect(ranges().value).toBe("2-3");
+  await act(async () => setFiles([A, B]));
+  await click("a.pdf");
+  await pick(/^Split/);
+  await click("Split PDF");
+  await click("Remove b.pdf");
+  await pick(/^Split/);
+  expect(ranges().value).toBe("");
+});
+
+it("keeps older settings that differ from the ones queued beside another PDF", async () => {
+  saveDraft(alone(A, "PdfSplitEditor.input"), "2-3");
+  await open([A, B], "split");
+  await click("a.pdf");
+  await type("Page ranges", "5");
+  await click("Split PDF");
+  expect(loaded("a.pdf")).toBe(false);
+  expect(entries()[alone(A, "PdfSplitEditor.input")]?.value).toBe("2-3");
+});
+
+it("keeps the PDF for older settings behind a default that was only shown", async () => {
+  saveDraft(alone(A, "PdfSplitEditor.input"), "2-3");
+  await open([A, B], "split");
+  await click("a.pdf");
+  expect(ranges().value).toBe("");
+  await pick(/^Compress/);
+  await click("Remove b.pdf");
+  await pick(/^Compress/);
+  await click("Compress PDF");
+  expect(note()).toBe("Other edits kept: a.pdf (Split)");
+  await pick(/^Split/);
+  expect(ranges().value).toBe("2-3");
 });
