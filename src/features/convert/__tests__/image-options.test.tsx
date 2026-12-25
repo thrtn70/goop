@@ -775,7 +775,8 @@ describe("mixed batches in Convert", () => {
   it("summarises outputs by format", async () => {
     render(page()); await add(["/a.jpg", "/b.jpg", "/clip.mp4"]); await setFit();
     fireEvent.click(screen.getByRole("button", { name: "Apply to 2 images" }));
-    expect(screen.getByText("3 media files · 2 → JPEG · 1 → MP4 · Outputs go beside each source unless you choose a folder.")).toBeTruthy();
+    expect(screen.getByText("3 media files · 2 → JPEG · 1 → MP4")).toBeTruthy();
+    expect(screen.getByText("Outputs go beside each source unless you choose a folder.")).toBeTruthy();
   });
   it("applies a preset only to the files that can take its format", async () => {
     mocks.preset = preset(); render(page()); await add(["/a.jpg", "/b.jpg", "/clip.mp4"]);

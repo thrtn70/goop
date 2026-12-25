@@ -292,3 +292,51 @@ describe("ProbeCard start guard", () => {
     expect(screen.getByRole("status").textContent).toBe("");
   });
 });
+
+describe("ProbeCard output summary", () => {
+  const footer = () => [...document.querySelectorAll(".workspace-output p")].map((p) => p.textContent);
+  const card = (overrides: Partial<UrlProbe>, outputDir = "/Users/me/Downloads") =>
+    render(<ProbeCard workspace outputDir={outputDir} probe={baseProbe(overrides)} start={IDLE_START} onStart={vi.fn()} />);
+  const video: FormatOption = {
+    format_id: "137", selector: "137+bestaudio", ext: "mp4", resolution: "1920x1080",
+    filesize: 54_840_524n, is_audio_only: false,
+  };
+
+  it("names the format that will be saved, without its estimated size", () => {
+    card({ url: "https://example.com/summary-format", formats: [video] });
+    expect(footer()).toEqual(["1 link · Best available format", "Save to /Users/me/Downloads"]);
+    fireEvent.change(screen.getByRole("combobox", { name: "Download format" }), { target: { value: "137" } });
+    expect(footer()[0]).toBe("1 link · mp4 1920x1080");
+  });
+
+  it("says audio only over any picked video format", () => {
+    card({ url: "https://example.com/summary-audio", formats: [video] });
+    fireEvent.change(screen.getByRole("combobox", { name: "Download format" }), { target: { value: "137" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "audio only" }));
+    expect(footer()[0]).toBe("1 link · Audio only");
+  });
+
+  it("asks for a format when the picked one is gone", () => {
+    const url = "https://example.com/summary-gone";
+    card({ url, formats: [video] });
+    fireEvent.change(screen.getByRole("combobox", { name: "Download format" }), { target: { value: "137" } });
+    cleanup();
+    card({ url, formats: [] });
+    expect(footer()[0]).toBe("1 link · Choose a format");
+  });
+
+  it("claims no format for a direct file or a TorBox link", () => {
+    card({ url: "https://example.com/summary.zip", direct: { filename: "summary.zip", content_type: null, size_bytes: null, resumable: true } });
+    expect(footer()).toEqual(["1 link", "Save to /Users/me/Downloads"]);
+    cleanup();
+    card({ url: "magnet:?xt=urn:btih:summary", debrid: { magnet: true } });
+    expect(footer()).toEqual(["1 link", "Save to /Users/me/Downloads"]);
+  });
+
+  it("keeps the full path of a long download folder", () => {
+    const path = "/Users/me/" + "nested-folder/".repeat(10) + "Downloads";
+    card({ url: "https://example.com/summary-long" }, path);
+    expect(screen.getByTitle(path)).toBeTruthy();
+    expect(screen.getByText(path).className).toContain("sr-only");
+  });
+});
