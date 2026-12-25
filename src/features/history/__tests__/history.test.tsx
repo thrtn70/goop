@@ -198,7 +198,7 @@ describe("DeleteMenu", () => {
   it.each([
     ["moved", { moved: 1, failed: 0, historyError: null }, { variant: "info", title: "Moved to Trash", detail: undefined }],
     ["moved, and still in History", { moved: 1, failed: 0, historyError: "database is locked" },
-      { variant: "warning", title: "Moved to Trash", detail: "History couldn't be updated: database is locked" }],
+      { variant: "warning", title: "Moved to Trash", detail: "History couldn't be updated: database is locked.", announceAssertively: true }],
     ["not moved", { moved: 0, failed: 1, historyError: null },
       { variant: "error", title: "Couldn't move to Trash", detail: "Could not move 1 item to Trash." }],
   ])("says what happened to the file: %s", async (_, outcome, toast) => {
@@ -207,8 +207,8 @@ describe("DeleteMenu", () => {
     await userEvent.click(screen.getByRole("button", { name: /Delete/ }));
     await userEvent.click(screen.getByRole("menuitem", { name: /Move to Trash/ }));
     await waitFor(() => expect(useAppStore.getState().toasts).toHaveLength(1));
-    const { variant, title, detail } = useAppStore.getState().toasts[0];
-    expect({ variant, title, detail }).toEqual(toast);
+    const { variant, title, detail, announceAssertively } = useAppStore.getState().toasts[0];
+    expect({ variant, title, detail, announceAssertively }).toEqual(toast);
   });
 
   it("disables Move to Trash when the job has no output path", async () => {

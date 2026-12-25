@@ -107,8 +107,8 @@ describe("HistoryBulkActions Move to Trash", () => {
     render(<HistoryBulkActions />);
     await userEvent.setup().click(screen.getByRole("button", { name: "Move to Trash" }));
     await waitFor(() => expect(useAppStore.getState().toasts).toHaveLength(1));
-    const { variant, title, detail } = useAppStore.getState().toasts[0];
-    return { variant, title, detail };
+    const { variant, title, detail, announceAssertively } = useAppStore.getState().toasts[0];
+    return { variant, title, detail, announceAssertively };
   }
 
   it("counts only the files that moved and says how many items had none", async () => {
@@ -126,7 +126,7 @@ describe("HistoryBulkActions Move to Trash", () => {
   it("says what moved and what didn't when some files fail", async () => {
     moveToTrash.mockImplementation(path => (path === "/out/b.mp4" ? Promise.reject(new Error("denied")) : Promise.resolve()));
     expect(await trash([job("a"), job("b"), job("c"), failed])).toEqual({
-      variant: "warning", title: "2 moved to Trash, 1 couldn't be moved", detail: "Skipped 1 with no file.",
+      variant: "warning", title: "2 moved to Trash, 1 couldn't be moved", detail: "Skipped 1 with no file.", announceAssertively: true,
     });
     expect(api.job.forgetMany).toHaveBeenCalledWith(["a", "c"]);
   });
@@ -142,8 +142,13 @@ describe("HistoryBulkActions Move to Trash", () => {
   it("still says the files moved when History can't be updated after them", async () => {
     vi.mocked(api.job.forgetMany).mockRejectedValue(new Error("database is locked"));
     expect(await trash([job("a"), job("b")])).toEqual({
-      variant: "warning", title: "2 moved to Trash", detail: "History couldn't be updated: database is locked",
+      variant: "warning", title: "2 moved to Trash", detail: "History couldn't be updated: database is locked.", announceAssertively: true,
     });
+  });
+
+  it("puts what went wrong before what was skipped, since a long detail is cut at its end", async () => {
+    vi.mocked(api.job.forget).mockRejectedValue(new Error("Try again."));
+    expect((await trash([job("a"), failed])).detail).toBe("History couldn't be updated: Try again. Skipped 1 with no file.");
   });
 
   it("can't be used when no selected item has a file, and says why", () => {

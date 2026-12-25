@@ -171,6 +171,20 @@ describe("app store queue and settings operations", () => {
     expect(api.job.forget).not.toHaveBeenCalledWith(fail);
   });
 
+  it("moves a file two rows share once, and forgets both rows", async () => {
+    vi.mocked(api.file.moveToTrash).mockClear();
+    vi.mocked(api.file.moveToTrash).mockResolvedValueOnce(undefined).mockRejectedValue(new Error("no such file"));
+
+    await expect(
+      useAppStore.getState().trashJobs([
+        { id: "job-a", path: "/same.mp4" },
+        { id: "job-b", path: "/same.mp4" },
+      ]),
+    ).resolves.toEqual({ moved: 1, failed: 0, historyError: null });
+
+    expect(api.job.forgetMany).toHaveBeenCalledWith(["job-a", "job-b"]);
+  });
+
   it("reports the files that moved even when their history rows can't be removed", async () => {
     vi.mocked(api.file.moveToTrash).mockResolvedValue(undefined);
     vi.mocked(api.job.forget).mockRejectedValueOnce(new Error("database is locked"));
