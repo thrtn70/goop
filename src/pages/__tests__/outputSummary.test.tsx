@@ -93,7 +93,7 @@ for (const tool of ["convert", "compress"] as const) {
       render(page()); add(["/a.mp4", "/b.mp4", "/c.pdf"]); await ready(2); await chooseFolder();
       expect(footer()[0]).toMatch(/^2 media files · /);
       expect(footer()[0]).toMatch(/1 PDF$/);
-      expect(footer()[1]).toBe(`Save to ${FOLDER} · ${PDF_ASK}`);
+      expect(footer().slice(1)).toEqual([`Save to ${FOLDER}`, PDF_ASK]);
     });
 
     it("describes a list that holds only PDFs", async () => {

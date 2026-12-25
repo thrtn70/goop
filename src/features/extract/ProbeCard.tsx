@@ -32,7 +32,7 @@ function compose(
   source: ReactNode,
   fields: ReactNode,
   actions: ReactNode,
-  format?: string,
+  format?: string | null,
 ) {
   if (!presentation.workspace)
     return (
@@ -240,7 +240,7 @@ function MediaCard({ probe, start, onStart, ...presentation }: Props) {
       phase={startPhaseFor(start, probe.url, opts)}
       onStart={() => onStart(opts)}
     />,
-    outputFormat(selected, fmt, audioOnly),
+    outputFormat(probe.extractor, selected, fmt, audioOnly),
   );
 }
 
@@ -395,15 +395,22 @@ function formatName(f: FormatOption): string {
   return [f.ext, quality].filter(Boolean).join(" ");
 }
 
-/** The summary's format, without the picker's size: that is an estimate. */
+/** What the summary says will be saved, or null when it can promise no format.
+ *  Never the picker's size: that is an estimate. */
 function outputFormat(
+  extractor: UrlProbe["extractor"],
   selected: string | null,
   fmt: FormatOption | null,
   audioOnly: boolean,
-): string {
+): string | null {
   if (selected !== null && fmt === null) return "Choose a format";
+  // gallery-dl saves the originals and ignores both controls.
+  if (extractor === "gallery_dl") return null;
   if (audioOnly) return "Audio only";
-  return fmt ? formatName(fmt) : "Best available format";
+  if (!fmt) return "Best available format";
+  // Only a bare id is saved as it is. Any other selector merges in audio,
+  // and yt-dlp then picks the file type itself, often mkv.
+  return fmt.selector === fmt.format_id ? formatName(fmt) : fmt.resolution;
 }
 
 // `size_bytes` is `u64` in Rust → typed `bigint` by ts-rs, but Tauri serializes

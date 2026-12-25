@@ -19,7 +19,9 @@ it("says so when the location is not decided yet or stays beside the source", ()
 
 it("keeps the PDF location apart from the media folder", () => {
   const view = render(<WorkspaceOutputSummary scope={["2 media files", "1 PDF"]} destination={{ kind: "folder", path: "/Users/me/Out" }} hasPdfs />);
-  expect(text(view)[1]).toBe("Save to /Users/me/Out · PDF tools ask where to save when you start.");
+  expect(text(view).slice(1)).toEqual(["Save to /Users/me/Out", "PDF tools ask where to save when you start."]);
+  view.rerender(<WorkspaceOutputSummary scope={["1 media file", "1 PDF"]} destination={{ kind: "ask" }} hasPdfs />);
+  expect(text(view).slice(1)).toEqual(["Choose a destination when you start.", "PDF tools ask where to save when you start."]);
   view.rerender(<WorkspaceOutputSummary scope={["1 PDF"]} destination={null} hasPdfs />);
   expect(text(view)[1]).toBe("PDF tools ask where to save when you start.");
 });

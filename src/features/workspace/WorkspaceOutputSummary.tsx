@@ -27,13 +27,8 @@ export default function WorkspaceOutputSummary({ scope, destination, hasPdfs = f
   return (
     <div className="text-sm text-fg-secondary">
       <p>{scope.join(" · ")}</p>
-      {(destination || hasPdfs) && (
-        <p>
-          {destination && <MediaDestination destination={destination} />}
-          {destination && hasPdfs && " · "}
-          {hasPdfs && "PDF tools ask where to save when you start."}
-        </p>
-      )}
+      {destination && <p><MediaDestination destination={destination} /></p>}
+      {hasPdfs && <p>PDF tools ask where to save when you start.</p>}
     </div>
   );
 }
