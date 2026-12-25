@@ -6,6 +6,7 @@ import { api, pdfExtractImages } from "@/ipc/commands";
 import { useAppStore } from "@/store/appStore";
 import type { PdfImageFormat } from "@/types";
 import { basename } from "./pdfNames";
+import { DEFAULT_DPI, DEFAULT_IMAGE_FORMAT } from "./pdfDrafts";
 import { usePdfFailure } from "./usePdfFailure";
 
 interface PdfToImagesFlowProps {
@@ -15,7 +16,6 @@ interface PdfToImagesFlowProps {
 
 const DPI_MIN = 72;
 const DPI_MAX = 600;
-const DPI_DEFAULT = 150;
 
 /**
  * Rasterize each page of a PDF to PNG or JPEG, written into a folder
@@ -25,8 +25,8 @@ const DPI_DEFAULT = 150;
  */
 export default function PdfToImagesFlow({ file, onDone }: PdfToImagesFlowProps) {
   const enqueueToast = useAppStore((s) => s.enqueueToast);
-  const [format, setFormat] = useWorkspaceDraftState<PdfImageFormat>("PdfToImagesFlow.format", "png");
-  const [dpi, setDpi] = useWorkspaceDraftState<number>("PdfToImagesFlow.dpi", DPI_DEFAULT);
+  const [format, setFormat] = useWorkspaceDraftState<PdfImageFormat>("PdfToImagesFlow.format", DEFAULT_IMAGE_FORMAT);
+  const [dpi, setDpi] = useWorkspaceDraftState<number>("PdfToImagesFlow.dpi", DEFAULT_DPI);
   const { busy, begin } = useWorkspaceOperation();
   const [error, setError] = useWorkspaceOutcomeState<string | null>("PdfToImagesFlow.error", null);
   const fail = usePdfFailure(basename(file), setError);

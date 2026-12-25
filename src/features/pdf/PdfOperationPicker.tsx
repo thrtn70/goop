@@ -94,6 +94,8 @@ const OPTIONS: Option[] = [
   },
 ];
 
+export const operationLabel = (kind: PdfOperationKind) => OPTIONS.find(option => option.kind === kind)?.label ?? kind;
+
 export default function PdfOperationPicker({
   selected,
   onSelect,
