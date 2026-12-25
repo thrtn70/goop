@@ -172,7 +172,7 @@ describe("DeleteMenu", () => {
   });
 
   it("Move to Trash calls trashJobs with the output path", async () => {
-    const trashJobs = vi.fn().mockResolvedValue(undefined);
+    const trashJobs = vi.fn().mockResolvedValue({ moved: 1, failed: 0, historyError: null });
     useAppStore.setState({ trashJobs });
     render(<DeleteMenu job={makeJob()} />);
     await userEvent.click(screen.getByRole("button", { name: /Delete/ }));
@@ -193,6 +193,22 @@ describe("DeleteMenu", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: /Move to Trash/ }));
     await waitFor(() => expect(api.file.moveToTrash).toHaveBeenCalledWith("/tmp/out.mp4"));
     await waitFor(() => expect(api.job.forget).toHaveBeenCalledWith("job-1"));
+  });
+
+  it.each([
+    ["moved", { moved: 1, failed: 0, historyError: null }, { variant: "info", title: "Moved to Trash", detail: undefined }],
+    ["moved, and still in History", { moved: 1, failed: 0, historyError: "database is locked" },
+      { variant: "warning", title: "Moved to Trash", detail: "History couldn't be updated: database is locked" }],
+    ["not moved", { moved: 0, failed: 1, historyError: null },
+      { variant: "error", title: "Couldn't move to Trash", detail: "Could not move 1 item to Trash." }],
+  ])("says what happened to the file: %s", async (_, outcome, toast) => {
+    useAppStore.setState({ trashJobs: vi.fn().mockResolvedValue(outcome), toasts: [] });
+    render(<DeleteMenu job={makeJob()} />);
+    await userEvent.click(screen.getByRole("button", { name: /Delete/ }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /Move to Trash/ }));
+    await waitFor(() => expect(useAppStore.getState().toasts).toHaveLength(1));
+    const { variant, title, detail } = useAppStore.getState().toasts[0];
+    expect({ variant, title, detail }).toEqual(toast);
   });
 
   it("disables Move to Trash when the job has no output path", async () => {

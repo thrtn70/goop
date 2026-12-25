@@ -18,6 +18,7 @@ import type {
   UpdateInfo,
 } from "@/types";
 import { api } from "@/ipc/commands";
+import { formatError } from "@/ipc/error";
 import { subscribeAll } from "@/ipc/events";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
@@ -56,6 +57,14 @@ export interface Toast {
   /** When this toast should auto-dismiss (ms epoch). null = sticky. */
   dismissAt: number | null;
   createdAt: number;
+}
+
+/** What Move to Trash did. A file that moved has moved, even when its history row couldn't be removed after it. */
+export interface TrashOutcome {
+  moved: number;
+  failed: number;
+  /** Why History couldn't be updated, or null. */
+  historyError: string | null;
 }
 
 export type UpdateDownloadState = {
@@ -192,7 +201,7 @@ type AppStoreState = {
   clearHistorySelection: () => void;
   setHistoryPreview: (jobId: JobId | null) => void;
   forgetJobs: (ids: JobId[]) => Promise<void>;
-  trashJobs: (jobs: { id: JobId; path: string }[]) => Promise<void>;
+  trashJobs: (jobs: { id: JobId; path: string }[]) => Promise<TrashOutcome>;
   /**
    * Fetch Goop + sidecar versions and cache them. Idempotent — subsequent
    * calls return the existing cached value without re-spawning binaries.
@@ -668,12 +677,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         failed += 1;
       }
     }
-    await get().forgetJobs(trashedIds);
-    if (failed > 0) {
-      throw new Error(
-        `Could not move ${failed} item${failed === 1 ? "" : "s"} to Trash.`,
-      );
+    let historyError: string | null = null;
+    try {
+      await get().forgetJobs(trashedIds);
+    } catch (e) {
+      historyError = formatError(e);
     }
+    return { moved: trashedIds.length, failed, historyError };
   },
   toggleQueueCollapsed() {
     set((s) => ({ ui: { ...s.ui, queueCollapsed: !s.ui.queueCollapsed } }));

@@ -16,10 +16,14 @@ vi.mock("@/ipc/commands", () => ({
   api: {
     queue: { reveal: vi.fn() },
     handoff: { resolve: vi.fn() },
+    file: { moveToTrash: vi.fn() },
+    job: { forget: vi.fn(), forgetMany: vi.fn() },
+    history: { list: vi.fn(), counts: vi.fn() },
   },
 }));
 
 const resolve = vi.mocked(api.handoff.resolve);
+const moveToTrash = vi.mocked(api.file.moveToTrash);
 
 function job(id: string, overrides: Partial<Job> = {}): Job {
   return {
@@ -49,6 +53,11 @@ function select(jobs: Job[]) {
 beforeEach(() => {
   navigate.mockClear();
   resolve.mockReset();
+  moveToTrash.mockReset().mockResolvedValue(undefined);
+  vi.mocked(api.job.forget).mockReset().mockResolvedValue(undefined);
+  vi.mocked(api.job.forgetMany).mockReset().mockResolvedValue(0);
+  vi.mocked(api.history.list).mockReset().mockResolvedValue([]);
+  vi.mocked(api.history.counts).mockReset().mockResolvedValue({ all: 0, extract: 0, convert: 0, pdf: 0 });
   useAppStore.setState({ toasts: [] });
 });
 
@@ -89,5 +98,66 @@ describe("HistoryBulkActions handoffs", () => {
     const actions = screen.getByRole("button", { name: "Convert…" }).parentElement!;
     expect(bar.className.split(" ")).toContain("flex-wrap");
     expect(actions.className.split(" ")).toContain("flex-wrap");
+  });
+});
+
+describe("HistoryBulkActions Move to Trash", () => {
+  async function trash(jobs: Job[]) {
+    select(jobs);
+    render(<HistoryBulkActions />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Move to Trash" }));
+    await waitFor(() => expect(useAppStore.getState().toasts).toHaveLength(1));
+    const { variant, title, detail } = useAppStore.getState().toasts[0];
+    return { variant, title, detail };
+  }
+
+  it("counts only the files that moved and says how many items had none", async () => {
+    expect(await trash([job("a"), failed, job("b")])).toEqual({
+      variant: "info", title: "2 moved to Trash", detail: "Skipped 1 with no file.",
+    });
+    expect(moveToTrash.mock.calls).toEqual([["/out/a.mp4"], ["/out/b.mp4"]]);
+    expect(api.job.forgetMany).toHaveBeenCalledWith(["a", "b"]);
+  });
+
+  it("says nothing was skipped only when every item had a file", async () => {
+    expect(await trash([job("a"), job("b")])).toEqual({ variant: "info", title: "2 moved to Trash", detail: undefined });
+  });
+
+  it("says what moved and what didn't when some files fail", async () => {
+    moveToTrash.mockImplementation(path => (path === "/out/b.mp4" ? Promise.reject(new Error("denied")) : Promise.resolve()));
+    expect(await trash([job("a"), job("b"), job("c"), failed])).toEqual({
+      variant: "warning", title: "2 moved to Trash, 1 couldn't be moved", detail: "Skipped 1 with no file.",
+    });
+    expect(api.job.forgetMany).toHaveBeenCalledWith(["a", "c"]);
+  });
+
+  it("never says a file moved when none did", async () => {
+    moveToTrash.mockRejectedValue(new Error("denied"));
+    expect(await trash([job("a"), failed])).toEqual({
+      variant: "error", title: "Trash failed", detail: "Could not move 1 item to Trash. Skipped 1 with no file.",
+    });
+    expect(api.job.forget).not.toHaveBeenCalled();
+  });
+
+  it("still says the files moved when History can't be updated after them", async () => {
+    vi.mocked(api.job.forgetMany).mockRejectedValue(new Error("database is locked"));
+    expect(await trash([job("a"), job("b")])).toEqual({
+      variant: "warning", title: "2 moved to Trash", detail: "History couldn't be updated: database is locked",
+    });
+  });
+
+  it("can't be used when no selected item has a file, and says why", () => {
+    select([failed]);
+    render(<HistoryBulkActions />);
+    const button = screen.getByRole("button", { name: "Move to Trash", description: "No selected item has a file" });
+    expect(button).toHaveProperty("disabled", true);
+  });
+
+  it("carries no reason once a selected item has a file", () => {
+    select([failed, job("a")]);
+    render(<HistoryBulkActions />);
+    const button = screen.getByRole("button", { name: "Move to Trash" });
+    expect(button).toHaveProperty("disabled", false);
+    expect(button.title).toBe("");
   });
 });
