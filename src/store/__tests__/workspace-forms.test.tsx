@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ save: mocks.save }));
 vi.mock("@/ipc/commands", () => ({ api: {}, imageWatermark: mocks.write, pdfSetMetadata: mocks.write }));
 afterEach(cleanup);
 it("restores image text only for its source without opening a save dialog", () => {
- const view = (file: string) => <WorkspaceDraftProvider tool="image"><WatermarkSettings file={file} files={[file]} /></WorkspaceDraftProvider>;
+ const view = (file: string) => <WorkspaceDraftProvider tool="image"><WatermarkSettings file={file} files={[file]} savedFiles={[file]} /></WorkspaceDraftProvider>;
  const first = render(view("/a.png"));
  fireEvent.change(screen.getByRole("textbox"), { target: { value: "unfinished text" } });
  first.unmount();

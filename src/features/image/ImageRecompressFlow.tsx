@@ -67,7 +67,7 @@ function RecompressAction({ files, onDone }: ImageActionProps) {
 }
 
 /** One setting for the whole list, so it belongs to that set of images. */
-const allImagesScope = ({ files }: ImagePartProps) => ["ImageRecompressFlow", ...files.slice().sort()];
+const allImagesScope = ({ savedFiles }: ImagePartProps) => ["ImageRecompressFlow", ...savedFiles.slice().sort()];
 
 export const Settings = withWorkspaceDrafts(RecompressSettings, undefined, allImagesScope);
 export const Summary = withWorkspaceDrafts(RecompressSummary, undefined, allImagesScope);

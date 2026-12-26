@@ -34,6 +34,14 @@ const inspector = () => within(screen.getByRole("complementary", { name: "Operat
 const operation = (name: string) => within(screen.getByRole("group", { name: "Image operation" })).getByRole("button", { name });
 const choose = (name: string) => fireEvent.click(operation(name));
 const pressed = (name: string) => button(name).getAttribute("aria-pressed");
+/** Changes a setting from its default and leaves it behind, as an earlier session would. */
+function leave<T>(slot: string, initial: T, value: T, scope: string[] = []) {
+  const earlier = renderHook(() => useWorkspaceDraftState<T>(slot, initial), {
+    wrapper: ({ children }) => <WorkspaceDraftProvider tool="image" scope={scope}>{children}</WorkspaceDraftProvider>,
+  });
+  act(() => earlier.result.current[1](value));
+  earlier.unmount();
+}
 const remove = (name: string) => { button(`Remove ${name}`).focus(); fireEvent.click(button(`Remove ${name}`)); };
 async function add(...paths: string[]) {
   mocks.open.mockResolvedValueOnce(paths);
@@ -192,10 +200,7 @@ describe("the operation", () => {
   });
 
   it("lists an image once when an older draft holds it twice", () => {
-    const saved = renderHook(() => useWorkspaceDraftState<string[]>("ImagePage.files", []), {
-      wrapper: ({ children }) => <WorkspaceDraftProvider tool="image">{children}</WorkspaceDraftProvider>,
-    });
-    act(() => saved.result.current[1](["/a.jpg", "/b.jpg", "/a.jpg"]));
+    leave<string[]>("ImagePage.files", [], ["/a.jpg", "/b.jpg", "/a.jpg"]);
     page();
     const rows = () => screen.getAllByRole("button", { name: /^Select / });
     expect(rows()).toHaveLength(2);
@@ -205,6 +210,32 @@ describe("the operation", () => {
     remove("a.jpg");
     expect(rows()).toHaveLength(1);
     expect(pressed("Select b.jpg")).toBe("true");
+  });
+
+  it.each([
+    ["alone", 75],
+    ["beside a quality for the same images held once", 92],
+  ])("keeps the quality of an older draft that holds an image twice, %s", async (_history, single) => {
+    const quality = (value: number, ...files: string[]) => leave("ImageRecompressFlow.quality", 75, value, ["ImageRecompressFlow", ...files]);
+    leave<string[]>("ImagePage.files", [], ["/a.jpg", "/b.jpg", "/a.jpg", "/c.jpg"]);
+    leave("ImagePage.op", "rotate", "recompress");
+    quality(31, "/a.jpg", "/a.jpg", "/b.jpg", "/c.jpg");
+    if (single !== 75) quality(single, "/a.jpg", "/b.jpg", "/c.jpg");
+    page();
+    const slider = () => screen.getByRole<HTMLInputElement>("slider").value;
+    expect(slider()).toBe("31");
+    expect(screen.getByText("3 images · Recompress · JPEG quality 31")).toBeTruthy();
+
+    mocks.open.mockResolvedValueOnce("/out");
+    fireEvent.click(button("Recompress 3 images"));
+    await screen.findByText("No images yet");
+    expect(mocks.image.mock.calls).toEqual([[
+      { kind: "recompress", inputs: ["/a.jpg", "/b.jpg", "/c.jpg"], output_dir: "/out", quality: 31 },
+    ]]);
+
+    // The list without the repeat is another list, with its own quality.
+    await add("/a.jpg", "/b.jpg", "/c.jpg");
+    expect(slider()).toBe(String(single));
   });
 
   it("shows the crop above the list and its controls in the inspector", async () => {
@@ -280,11 +311,11 @@ describe("the output line", () => {
     expect(mocks.image.mock.calls[0]?.[0]).toMatchObject({ inputs: ["/b.png", "/c.webp"] });
   });
 
-  it("promises no shared quality in the hint for Recompress", async () => {
+  it("promises neither a shared quality nor every format in the hint for Recompress", async () => {
     page();
     await add("/a.jpg", "/b.png");
     choose("Recompress");
-    expect(inspector().getByText("Save every loaded image again in its own format")).toBeTruthy();
+    expect(inspector().getByText("Save images again without changing their format")).toBeTruthy();
   });
 
   it("counts the images each operation works on", async () => {

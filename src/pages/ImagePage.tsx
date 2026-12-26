@@ -154,11 +154,12 @@ function ImagePage() {
           onOperation={handleOperation}
           file={selected}
           files={files}
+          savedFiles={savedFiles}
           onDone={handleDone}
         />
       ) : <EmptyImageInspector />}
       outputSummary={selected
-        ? <Summary file={selected} files={files} />
+        ? <Summary file={selected} files={files} savedFiles={savedFiles} />
         : <WorkspaceOutputSummary scope={["No images yet"]} destination={null} />}
     >
       {files.length === 0 ? (
@@ -169,7 +170,7 @@ function ImagePage() {
         </DropZone>
       ) : (
         <>
-          {Canvas && <div ref={canvasBox}><Canvas key={selected} file={selected} files={files} /></div>}
+          {Canvas && <div ref={canvasBox}><Canvas key={selected} file={selected} files={files} savedFiles={savedFiles} /></div>}
           <WorkspaceList label="Sources">
             <ul ref={list}>
               {files.map((path) => (

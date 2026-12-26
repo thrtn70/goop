@@ -15,7 +15,7 @@ export function EmptyImageInspector() {
 }
 
 /** The chosen image, what to do with it, and the button that does it. */
-export default function ImageInspector({ name, operation, onOperation, file, files, onDone }: ImageActionProps & {
+export default function ImageInspector({ name, operation, onOperation, file, files, savedFiles, onDone }: ImageActionProps & {
   /** The chosen image as the list shows it. */
   name: string;
   operation: ImageOperationKind;
@@ -34,7 +34,7 @@ export default function ImageInspector({ name, operation, onOperation, file, fil
         </>
       }
       // Not keyed by image: the button stays in place when one finishes and the next takes over.
-      actions={<Action file={file} files={files} onDone={onDone} />}
+      actions={<Action file={file} files={files} savedFiles={savedFiles} onDone={onDone} />}
     >
       <div className="flex flex-col gap-5">
         <div className="flex flex-col items-start gap-3">
@@ -45,7 +45,7 @@ export default function ImageInspector({ name, operation, onOperation, file, fil
           <RecognizeChip path={file} />
         </div>
         <ImageOperationPicker selected={operation} onSelect={onOperation} />
-        <Settings key={everyImage ? operation : file} file={file} files={files} />
+        <Settings key={everyImage ? operation : file} file={file} files={files} savedFiles={savedFiles} />
       </div>
     </WorkspaceInspector>
   );
