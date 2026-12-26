@@ -19,15 +19,17 @@ function MediaDestination({ destination }: { destination: OutputDestination }) {
 }
 
 /** The footer every tool shares: what goes in, then where it will be saved. Never predicts an output size. */
-export default function WorkspaceOutputSummary({ scope, destination, hasPdfs = false }: {
+export default function WorkspaceOutputSummary({ scope, destination, note, hasPdfs = false }: {
   scope: readonly string[];
   destination: OutputDestination | null;
+  /** What else is true of the results, after the destination. */
+  note?: string;
   hasPdfs?: boolean;
 }) {
   return (
     <div className="text-sm text-fg-secondary">
       <p>{scope.join(" · ")}</p>
-      {destination && <p><MediaDestination destination={destination} /></p>}
+      {destination && <p><MediaDestination destination={destination} />{note && ` ${note}`}</p>}
       {hasPdfs && <p>PDF tools ask where to save when you start.</p>}
     </div>
   );

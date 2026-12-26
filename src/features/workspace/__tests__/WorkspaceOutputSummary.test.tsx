@@ -26,6 +26,11 @@ it("keeps the PDF location apart from the media folder", () => {
   expect(text(view)[1]).toBe("PDF tools ask where to save when you start.");
 });
 
+it("adds a note about the results to the destination line", () => {
+  const view = render(<WorkspaceOutputSummary scope={["1 image"]} destination={{ kind: "ask" }} note="Originals are kept." />);
+  expect(text(view)).toEqual(["1 image", "Choose a destination when you start. Originals are kept."]);
+});
+
 it("claims no destination for an empty list", () => {
   expect(text(render(<WorkspaceOutputSummary scope={["No files yet"]} destination={null} />))).toEqual(["No files yet"]);
 });
