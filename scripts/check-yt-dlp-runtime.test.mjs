@@ -10,8 +10,9 @@ import { scrubbedEnv } from "./sidecar-child-env.mjs";
 const checker = fileURLToPath(new URL("./check-yt-dlp-runtime.mjs", import.meta.url));
 const fetchScript = fileURLToPath(new URL("./fetch-sidecars.sh", import.meta.url));
 
-// What yt-dlp 2026.12.12's macOS binary printed for `--ignore-config -v`,
-// trimmed to the lines the checker reads plus their neighbours.
+// A sample in the shape of the yt-dlp macOS binary's `--ignore-config -v`
+// output. The library versions sit at the checker's floors, so certifi is
+// older here than in the bundled binary.
 const AT_FLOORS = {
   version: "stable@2026.12.12",
   certifi: "2026.10.23",
@@ -119,8 +120,9 @@ test("accepts the pinned yt-dlp when certifi and urllib3 sit exactly at the floo
   });
 });
 
-// Shaped like the Windows exe: Python 3.10, websockets 16, its own program
-// name in the usage error, and CRLF line ends.
+// A sample in the shape of the Windows exe's output: its own program name in
+// the usage error, and CRLF line ends. The Python and websockets versions only
+// differ from the macOS sample; they are not what the bundled exe carries.
 function windowsReport() {
   return [
     ...report().map((line) =>
