@@ -71,10 +71,30 @@ it("names picked files it can't read", async () => {
 it("opens the skipped names past the tenth and clears them with the list", async () => {
   await page();
   drop("/song.mp3", ...Array.from({ length: 12 }, (_, i) => `/note${i}.txt`));
+  expect(within(note()).getAllByRole("listitem")).toHaveLength(10);
   const more = screen.getByText("2 more skipped files");
+  expect(more.closest("details")?.open).toBe(false);
   fireEvent.click(more);
   expect(more.closest("details")?.open).toBe(true);
   expect(Array.from(more.closest("details")?.querySelectorAll("li") ?? [], item => item.textContent)).toEqual(["note10.txt", "note11.txt"]);
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(screen.queryByText("2 more skipped files")).toBeNull();
+});
+
+it("closes the opened names on the next drop and drops them with the note", async () => {
+  await page();
+  const many = Array.from({ length: 11 }, (_, i) => `/note${i}.txt`);
+  drop(...many);
+  fireEvent.click(screen.getByText("1 more skipped file"));
+  drop(...many);
+  expect(screen.getByText("1 more skipped file").closest("details")?.open).toBe(false);
+  drop("/song.mp3");
+  expect(screen.queryByText("1 more skipped file")).toBeNull();
+});
+
+it("offers nothing to open for ten skipped names", async () => {
+  await page();
+  drop(...Array.from({ length: 10 }, (_, i) => `/note${i}.txt`));
+  expect(within(note()).getAllByRole("listitem")).toHaveLength(10);
+  expect(screen.queryByText(/more skipped/)).toBeNull();
 });

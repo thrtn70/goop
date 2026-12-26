@@ -17,6 +17,17 @@ it("keeps list, settings and output actions as labelled usable regions", () => {
   expect(screen.getByRole("button", {name: "Convert file"})).toBeTruthy();
   expect(screen.queryByRole("main")).toBeNull();
 });
+it("keeps a notice above the scrolling content, outside it, and only when one is given", () => {
+  const { container, rerender } = render(<WorkspaceFrame title="Image" notice={<p>Skipped 1 file</p>}><p>List</p></WorkspaceFrame>);
+  const notice = container.querySelector(".workspace-notice");
+  const scroll = container.querySelector(".workspace-source-scroll");
+  expect(notice?.textContent).toBe("Skipped 1 file");
+  expect(scroll?.textContent).toBe("List");
+  expect(notice!.compareDocumentPosition(scroll!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  rerender(<WorkspaceFrame title="Image"><p>List</p></WorkspaceFrame>);
+  expect(container.querySelector(".workspace-notice")).toBeNull();
+});
 it("pins media above the scrolling settings, outside them, and only when media is given", () => {
   const { container, rerender } = render(<WorkspaceInspector title="File settings" media={<p>Player</p>}>
     <input aria-label="Quality" />
