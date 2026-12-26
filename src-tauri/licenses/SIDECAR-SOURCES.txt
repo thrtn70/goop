@@ -20,14 +20,14 @@ FFmpeg and ffprobe 7.1.6 (macOS, Apple Silicon)
   Source: https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz, and every library
   archive the build compiled, in the release's source bundle.
 
-gallery-dl 1.32.19
+gallery-dl 1.32.23
   License: GPL-2.0. Goop builds the macOS program from the released source
   with PyInstaller, using scripts/build-gallery-dl-macos.sh in Goop's
   repository. The licenses of the components frozen into it are in
   gallery-dl-THIRD_PARTY_LICENSES.txt in this folder. The release's source
   bundle also holds the source of the Python runtime and libraries frozen
   into it and of every package it was built with.
-  Source: https://files.pythonhosted.org/packages/1a/71/f233d60f40e37381f33590907f0884da453e46963112fb22f352dc1def26/gallery_dl-1.32.19.tar.gz
+  Source: https://files.pythonhosted.org/packages/71/9e/85db2196ceed4a07b0fbcb5dcf9226375bee59b2b0a24399d50fc4aeaa26/gallery_dl-1.32.23.tar.gz
 
 Ghostscript 10.08.1
   License: AGPL-3.0. Homebrew's ghostscript build, with its Resource, lib and
@@ -45,7 +45,7 @@ Tesseract 5.5.5
   in Goop's repository.
   Source: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.5.tar.gz
 
-yt-dlp 2026.10.26 (macOS standalone build, yt-dlp_macos)
+yt-dlp 2026.12.12 (macOS standalone build, yt-dlp_macos)
   License: GPL-3.0-or-later. yt-dlp's own code is released under the
   Unlicense, but the PyInstaller-bundled executable Goop ships includes
   GPL-3.0-or-later code, so the combined program is GPL-3.0-or-later.
@@ -54,7 +54,7 @@ yt-dlp 2026.10.26 (macOS standalone build, yt-dlp_macos)
   bundle also holds upstream's build workflow for it and the source of the
   Python runtime and libraries frozen into it and of every package it was
   built with.
-  Source: https://github.com/yt-dlp/yt-dlp/archive/refs/tags/2026.10.26.tar.gz
+  Source: https://github.com/yt-dlp/yt-dlp/archive/refs/tags/2026.12.12.tar.gz
 
 Written offer
   For at least three years after the last Goop release that includes any of

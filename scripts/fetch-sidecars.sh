@@ -38,14 +38,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/fetch-with-retry.sh"
 # The bundled yt-dlp binaries carry their own certifi and urllib3, which
 # change only with this pin. scripts/check-yt-dlp-runtime.mjs asks the fetched
 # binary which ones it imports and holds them to Goop's floors.
-YT_DLP_VERSION="2026.10.26"
-YT_DLP_WINDOWS_SHA256="f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d"
-YT_DLP_MACOS_SHA256="0f922c15ccc0b83eefa1c8bc9104e434318c4bf16e408e1ee93b7745a6efe0aa"
-YT_DLP_PORTABLE_SHA256="e51e69e89489f199530f13d32a4342da3ddb2cf34842f364603a066db05afbf3"
+YT_DLP_VERSION="2026.12.12"
+YT_DLP_WINDOWS_SHA256="4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"
+YT_DLP_MACOS_SHA256="1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619"
+YT_DLP_PORTABLE_SHA256="64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf"
 # The source release for the same version, which release.yml publishes in the
 # sidecar source bundle (scripts/collect-sidecar-sources.sh reads it here).
 # shellcheck disable=SC2034
-YT_DLP_SOURCE_SHA256="21f942d258d25cc4e60b4982a25c423460f0bebb835f38e6dfd1fcb140087f95"
+YT_DLP_SOURCE_SHA256="8376e3b29d340851a8e17fe1d061dc78c9e9ff137f0e3bc21581105039acec25"
 
 # Pinned gallery-dl release on Codeberg. gallery-dl publishes no macOS
 # binary and its own `--update` targets GitHub (which no longer hosts the
@@ -53,16 +53,16 @@ YT_DLP_SOURCE_SHA256="21f942d258d25cc4e60b4982a25c423460f0bebb835f38e6dfd1fcb140
 # self-update; it ships with Goop and is refreshed by bumping this pin. Keep
 # in sync with build-gallery-dl-macos.sh (which PyInstaller-builds the same
 # version for macOS).
-GALLERY_DL_VERSION="v1.32.19"
+GALLERY_DL_VERSION="v1.32.23"
 GALLERY_DL_BASE="https://codeberg.org/mikf/gallery-dl/releases/download/${GALLERY_DL_VERSION}"
-GALLERY_DL_WINDOWS_SHA256="4dda3f14efbc8a8e616af1fc7e1e88d795995326b47692453e620117254dec18"
-GALLERY_DL_LINUX_SHA256="9662483cafa72f51ce4b2153aebd620256a9ab536218674b8794f7b3ece11c29"
+GALLERY_DL_WINDOWS_SHA256="558efa58ac58504c2a2612f91598f6d60cd55d7a07bf7b075007c89ad2c68397"
+GALLERY_DL_LINUX_SHA256="17ce7be7a4a2d203cba100eb90bfae3b6f30d19fd6a69fee086554d7abdc21c0"
 # gallery-dl's source release for the same version, published in the sidecar
 # source bundle (read by scripts/collect-sidecar-sources.sh).
 # shellcheck disable=SC2034
-GALLERY_DL_SOURCE_URL="https://files.pythonhosted.org/packages/1a/71/f233d60f40e37381f33590907f0884da453e46963112fb22f352dc1def26/gallery_dl-1.32.19.tar.gz"
+GALLERY_DL_SOURCE_URL="https://files.pythonhosted.org/packages/71/9e/85db2196ceed4a07b0fbcb5dcf9226375bee59b2b0a24399d50fc4aeaa26/gallery_dl-1.32.23.tar.gz"
 # shellcheck disable=SC2034
-GALLERY_DL_SOURCE_SHA256="63323bc1bc37b8ba25c19d2ef7a86158d1f79cccaee8d69dda907986f3f3e824"
+GALLERY_DL_SOURCE_SHA256="b965261f9f5680313683c6f50b8f55b4add428206f7a400ac6755eb02111f378"
 
 # Pinned MuPDF release. Artifex publishes Windows binaries on
 # ArtifexSoftware/mupdf-downloads only for select tags (some .x patch

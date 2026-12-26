@@ -48,7 +48,7 @@ test("macOS Homebrew sidecars preserve the reviewed runner formula set", () => {
 // check-yt-dlp-runtime.mjs proves each fetched binary clears the floors; this
 // records the reviewed pin.
 test("yt-dlp is pinned to a release whose binaries carry the patched certifi and urllib3", () => {
-  assert.match(script, /^YT_DLP_VERSION="2026\.10\.26"$/m);
+  assert.match(script, /^YT_DLP_VERSION="2026\.12\.12"$/m);
   for (const asset of ["WINDOWS", "MACOS", "PORTABLE"]) {
     assert.match(script, new RegExp(`^YT_DLP_${asset}_SHA256="[0-9a-f]{64}"$`, "m"));
   }

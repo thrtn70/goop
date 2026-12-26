@@ -10,26 +10,26 @@ import { scrubbedEnv } from "./sidecar-child-env.mjs";
 const checker = fileURLToPath(new URL("./check-yt-dlp-runtime.mjs", import.meta.url));
 const fetchScript = fileURLToPath(new URL("./fetch-sidecars.sh", import.meta.url));
 
-// What yt-dlp 2026.10.26's macOS binary printed for `--ignore-config -v`,
+// What yt-dlp 2026.12.12's macOS binary printed for `--ignore-config -v`,
 // trimmed to the lines the checker reads plus their neighbours.
 const AT_FLOORS = {
-  version: "stable@2026.10.26",
+  version: "stable@2026.12.12",
   certifi: "2026.10.23",
   urllib3: "2.8.0",
 };
 
 function libraries({ certifi, urllib3 }) {
   return [
-    "Cryptodome-3.24.1",
-    "brotli-1.2.0",
+    "Cryptodome-3.24.2",
+    "brotli-1.2.1",
     certifi === undefined ? null : certifi === "" ? "certifi" : `certifi-${certifi}`,
-    "curl_cffi-0.16.3",
+    "curl_cffi-0.17.0",
     "mutagen-1.48.1",
     "requests-2.34.2",
-    "sqlite3-3.50.4",
+    "sqlite3-3.53.4",
     urllib3 === undefined ? null : urllib3 === "" ? "urllib3" : `urllib3-${urllib3}`,
-    "websockets-17.2",
-    "yt_dlp_ejs-0.8.0",
+    "websockets-17.4",
+    "yt_dlp_ejs-0.9.0",
   ].filter((entry) => entry !== null).join(", ");
 }
 
@@ -38,14 +38,14 @@ function report(overrides = {}) {
   return [
     "[debug] Command-line config: ['--ignore-config', '-v']",
     "[debug] Encodings: locale utf-8, fs utf-8, pref utf-8, out utf-8 (No ANSI), error utf-8 (No ANSI), screen utf-8 (No ANSI)",
-    `[debug] yt-dlp version ${r.version} from yt-dlp/yt-dlp [8cdf4fea4] (darwin_exe)`,
-    "[debug] Python 3.14.7 (CPython arm64 64bit) - macOS-14.7-arm64-arm-64bit-Mach-O (OpenSSL 3.5.7 9 Jun 2026)",
+    `[debug] yt-dlp version ${r.version} from yt-dlp/yt-dlp [0a046790f] (darwin_exe)`,
+    "[debug] Python 3.15.2 (CPython arm64 64bit) - macOS-14.7-arm64-arm-64bit-Mach-O (OpenSSL 3.5.9 29 Sep 2026)",
     "[debug] exe versions: none",
     `[debug] Optional libraries: ${libraries(r)}`,
     "[debug] JS runtimes: none",
     "[debug] Proxy map: {}",
     "[debug] Request Handlers: urllib, requests, websockets, curl_cffi",
-    "[debug] Loaded 1747 extractors",
+    "[debug] Loaded 1748 extractors",
   ];
 }
 
@@ -82,7 +82,7 @@ function fakeBinary(dir, { stderrLines = [...report(), ...NO_URL], exitCode = 2,
   return { path, record };
 }
 
-function pins(dir, text = 'YT_DLP_VERSION="2026.10.26"\nYT_DLP_MACOS_SHA256="00"\n') {
+function pins(dir, text = 'YT_DLP_VERSION="2026.12.12"\nYT_DLP_MACOS_SHA256="00"\n') {
   const path = join(dir, "fetch-sidecars.sh");
   writeFileSync(path, text);
   return path;
@@ -112,10 +112,10 @@ test("accepts the pinned yt-dlp when certifi and urllib3 sit exactly at the floo
   withDir((dir) => {
     const result = run(dir, fakeBinary(dir));
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /yt-dlp stable@2026\.10\.26/);
+    assert.match(result.stdout, /yt-dlp stable@2026\.12\.12/);
     assert.match(result.stdout, /certifi 2026\.10\.23/);
     assert.match(result.stdout, /urllib3 2\.8\.0/);
-    assert.match(result.stdout, /Python 3\.14\.7/);
+    assert.match(result.stdout, /Python 3\.15\.2/);
   });
 });
 
@@ -126,8 +126,8 @@ function windowsReport() {
     ...report().map((line) =>
       line
         .replace("(darwin_exe)", "(win_exe)")
-        .replace(/Python 3\.14\.7 .*/, "Python 3.10.11 (CPython AMD64 64bit) - Windows-10-10.0.26100-SP0 (OpenSSL 3.0.15 3 Sep 2024)")
-        .replace("websockets-17.2", "websockets-16.1.1"),
+        .replace(/Python 3\.15\.2 .*/, "Python 3.10.11 (CPython AMD64 64bit) - Windows-10-10.0.26100-SP0 (OpenSSL 3.0.15 3 Sep 2024)")
+        .replace("websockets-17.4", "websockets-16.1.1"),
     ),
     "",
     "Usage: yt-dlp-x86_64-pc-windows-msvc.exe [OPTIONS] URL [URL...]",
@@ -248,7 +248,7 @@ test("refuses a binary that is not the pinned yt-dlp release", () => {
     const bin = fakeBinary(dir, { stderrLines: [...report({ version: "stable@2026.08.19" }), ...NO_URL] });
     const result = run(dir, bin);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /::error::yt-dlp 2026\.08\.19 is not the pinned 2026\.10\.26/);
+    assert.match(result.stderr, /::error::yt-dlp 2026\.08\.19 is not the pinned 2026\.12\.12/);
   });
 });
 
