@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Job } from "@/types";
 import { useAppStore } from "@/store/appStore";
 import { formatError } from "@/ipc/error";
+import { trashToast } from "@/features/history/trashToast";
 
 interface DeleteMenuProps {
   job: Job;
@@ -53,10 +54,7 @@ export default function DeleteMenu({ job, fullWidth }: DeleteMenuProps) {
     if (busy || !outputPath) return;
     setBusy(true);
     try {
-      await trashJobs([{ id: job.id, path: outputPath }]);
-      enqueueToast({ variant: "info", title: "Moved to Trash" });
-    } catch (e) {
-      enqueueToast({ variant: "error", title: "Couldn't move to Trash", detail: formatError(e) });
+      enqueueToast(trashToast(await trashJobs([{ id: job.id, path: outputPath }])));
     } finally {
       setBusy(false);
       setOpen(false);

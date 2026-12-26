@@ -5,13 +5,15 @@ import { api } from "@/ipc/commands";
 import { formatError } from "@/ipc/error";
 import { handoffEligibility, type HandoffDestination } from "@/features/workspace/handoff";
 import { useHandoff } from "@/features/workspace/useHandoff";
+import { bulkTrashToast } from "./trashToast";
 
 /**
  * Pinned bottom bar shown when at least one History row is selected.
  * Provides "Convert…" and "Compress…" (when a selected item can be handed
  * off), "Reveal all", "Remove from history", and "Move to Trash" — the
  * latter two surface a confirm-in-toast pattern via the store actions, so
- * there's no modal.
+ * there's no modal. "Move to Trash" acts on the selected items that have a
+ * file, and is off when none has one.
  */
 export default function HistoryBulkActions() {
   const selectedIds = useAppStore((s) => s.history.selectedIds);
@@ -30,6 +32,9 @@ export default function HistoryBulkActions() {
 
   if (selectedJobs.length === 0) return null;
   const canHandOff = selectedJobs.some((j: Job) => typeof handoffEligibility(j) !== "string");
+  const trashable = selectedJobs.flatMap((j: Job) =>
+    j.result?.output_path ? [{ id: j.id, path: j.result.output_path }] : [],
+  );
 
   async function handleHandoff(destination: HandoffDestination) {
     setBusy(true);
@@ -70,17 +75,7 @@ export default function HistoryBulkActions() {
   async function handleTrash() {
     setBusy(true);
     try {
-      await trashJobs(
-        selectedJobs
-          .filter((j: Job) => j.result?.output_path)
-          .map((j: Job) => ({ id: j.id, path: j.result!.output_path! })),
-      );
-      enqueueToast({
-        variant: "info",
-        title: `${selectedJobs.length} moved to Trash`,
-      });
-    } catch (e) {
-      enqueueToast({ variant: "error", title: "Trash failed", detail: formatError(e) });
+      enqueueToast(bulkTrashToast(await trashJobs(trashable), selectedJobs.length - trashable.length));
     } finally {
       setBusy(false);
     }
@@ -127,7 +122,8 @@ export default function HistoryBulkActions() {
         <button
           type="button"
           onClick={() => void handleTrash()}
-          disabled={busy}
+          disabled={busy || trashable.length === 0}
+          title={trashable.length === 0 ? "No selected item has a file" : undefined}
           className="btn-press whitespace-nowrap rounded-md bg-surface-2 px-3 py-1.5 font-medium text-error transition duration-fast ease-out disabled:opacity-50"
         >
           Move to Trash
