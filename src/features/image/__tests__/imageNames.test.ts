@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extensionOf, resultFormat, resultName } from "../imageNames";
+import { canRecompress, displayNames, extensionOf, resultFormat, resultName } from "../imageNames";
 
 describe("extensionOf", () => {
   it.each([
@@ -32,4 +32,16 @@ it("labels the format of a result like its default name", () => {
   expect(resultFormat("/photos/scan")).toBe("PNG");
   expect(resultFormat("/photos/phone.HEIC")).toBe("PNG");
   expect(resultFormat("/photos/art.jxl")).toBe("JXL");
+});
+
+it.each(["png", "jpg", "JPEG", "webp", "bmp", "gif", "tiff", "tif"])("can recompress a .%s", (extension) => {
+  expect(canRecompress(`/photos/a.${extension}`)).toBe(true);
+});
+
+it.each(["heic", "HEIC", "heif", "jxl", "avif"])("can't recompress a .%s", (extension) => {
+  expect(canRecompress(`/photos/a.${extension}`)).toBe(false);
+});
+
+it("shows full paths only for images that share a name", () => {
+  expect([...displayNames(["/one/a.jpg", "/two/a.jpg", "/b.jpg"]).values()]).toEqual(["/one/a.jpg", "/two/a.jpg", "b.jpg"]);
 });

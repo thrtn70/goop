@@ -7,7 +7,7 @@ import { CompactDropNote, skippedNote, useDropNote, type DropNoteContent } from 
 import DropZone from "@/features/convert/DropZone";
 import ImageInspector, { EmptyImageInspector } from "@/features/image/ImageInspector";
 import { offeredOperation, type ImageOperationKind } from "@/features/image/ImageOperationPicker";
-import { extensionOf } from "@/features/image/imageNames";
+import { canRecompress, displayNames, extensionOf } from "@/features/image/imageNames";
 import { IMAGE_OPERATIONS } from "@/features/image/imageOperations";
 import { fileName } from "@/features/metadata/pathNames";
 import WorkspaceOutputSummary from "@/features/workspace/WorkspaceOutputSummary";
@@ -29,13 +29,6 @@ import {
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tiff", "tif", "avif", "jxl", "heic", "heif"];
 
 const isImage = (path: string) => IMAGE_EXTENSIONS.includes(extensionOf(path));
-
-/** File names, or full paths for images that share one. */
-function displayNames(files: readonly string[]): ReadonlyMap<string, string> {
-  const counts = new Map<string, number>();
-  for (const path of files) counts.set(fileName(path), (counts.get(fileName(path)) ?? 0) + 1);
-  return new Map(files.map((path) => [path, (counts.get(fileName(path)) ?? 0) > 1 ? path : fileName(path)]));
-}
 
 function addedNote(skipped: readonly string[], repeats: number): DropNoteContent | null {
   const unreadable = skippedNote(skipped, "Image Workshop");
@@ -120,7 +113,7 @@ function ImagePage() {
   };
 
   const handleDone = () => {
-    const finished = operation === "recompress" ? files : [selected];
+    const finished = operation === "recompress" ? files.filter(canRecompress) : [selected];
     finished.forEach((path) => retireWorkspaceSource("image", path));
     setFiles((current) => current.filter((path) => !finished.includes(path)));
     forgetImageChoice(finished);
