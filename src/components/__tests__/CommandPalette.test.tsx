@@ -103,6 +103,26 @@ describe("CommandPalette", () => {
     expect(navigateMock).toHaveBeenCalledWith("/convert");
   });
 
+  it("requests the file picker on Image without leaving it", async () => {
+    window.history.pushState({}, "", "/image");
+    try {
+      const user = userEvent.setup();
+      openPalette();
+      renderPalette();
+      await user.click(screen.getByText("Open file picker"));
+      expect(useAppStore.getState().pendingFilePicker).toBe(1);
+      expect(navigateMock).not.toHaveBeenCalled();
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
+  });
+
+  it("names every page the file picker works on", () => {
+    openPalette();
+    renderPalette();
+    expect(screen.getByText("Add files to Convert, Compress or Image")).toBeTruthy();
+  });
+
   it("filters actions by search query", async () => {
     const user = userEvent.setup();
     openPalette();

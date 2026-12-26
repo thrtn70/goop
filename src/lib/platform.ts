@@ -24,7 +24,7 @@ export function modKeyLabel(): string {
  * route to `/convert` first. Exported as a constant so the guard
  * isn't duplicated in `useHotkeys.ts` and the page effects.
  */
-export const FILE_PICKER_ROUTES: readonly string[] = ["/convert", "/compress"];
+export const FILE_PICKER_ROUTES: readonly string[] = ["/convert", "/compress", "/image"];
 
 export function isFilePickerRoute(pathname: string): boolean {
   return FILE_PICKER_ROUTES.some((r) => pathname.startsWith(r));
