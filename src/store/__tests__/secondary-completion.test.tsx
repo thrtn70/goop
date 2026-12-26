@@ -32,13 +32,13 @@ for (const tool of ["image", "metadata"] as const) {
   const extension = tool === "image" ? "png" : "mp3";
   mocks.open.mockResolvedValue([`/a.${extension}`]);
   const first = render(page(tool));
-  fireEvent.click(screen.getByRole("button", {name: tool === "image" ? "Pick images…" : "Pick files…"}));
+  fireEvent.click(screen.getByRole("button", {name: tool === "image" ? "Add images" : "Pick files…"}));
   if(tool === "image") { fireEvent.click(await screen.findByRole("button", {name: /^Resize/})); fireEvent.click(screen.getByRole("button", {name: "Resize image"})); }
   else { fireEvent.change(await screen.findByLabelText("Title"), {target: {value: "Submitted"}}); fireEvent.click(screen.getByRole("button", {name: "Save in place"})); }
   await waitFor(() => expect(tool === "image" ? mocks.image : mocks.metadata).toHaveBeenCalledTimes(1));
   first.unmount(); render(page(tool));
   mocks.open.mockResolvedValue([`/b.${extension}`]);
-  fireEvent.click(screen.getByRole("button", {name: tool === "image" ? "Pick images…" : "Pick files…"}));
+  fireEvent.click(screen.getByRole("button", {name: tool === "image" ? "Add images" : "Pick files…"}));
   await screen.findByRole("button", {name: `Remove b.${extension}`});
   await act(async () => request.resolve("job"));
   expect(screen.getByRole("button", {name: `Remove b.${extension}`})).toBeTruthy();
@@ -48,7 +48,7 @@ for (const tool of ["image", "metadata"] as const) {
   const request = deferred(); (tool === "image" ? mocks.image : mocks.metadata).mockReturnValue(request.promise);
   mocks.open.mockResolvedValue([tool === "image" ? "/a.png" : "/a.mp3"]);
   const first = render(page(tool));
-  fireEvent.click(screen.getByRole("button", {name: tool === "image" ? "Pick images…" : "Pick files…"}));
+  fireEvent.click(screen.getByRole("button", {name: tool === "image" ? "Add images" : "Pick files…"}));
   if(tool === "image") { fireEvent.click(await screen.findByRole("button", {name: /^Resize/})); fireEvent.click(screen.getByRole("button", {name: "Resize image"})); }
   else { fireEvent.change(await screen.findByLabelText("Title"), {target: {value: "Submitted"}}); fireEvent.click(screen.getByRole("button", {name: "Save in place"})); }
   await waitFor(() => expect(tool === "image" ? mocks.image : mocks.metadata).toHaveBeenCalledTimes(1));
@@ -87,13 +87,13 @@ for (const tool of ["convert", "compress"] as const) it(`${tool} PDF completion 
 });
 it("recompress completion cannot remove a same-path replacement after remove/re-add", async () => {
  const request = deferred(); mocks.image.mockReturnValue(request.promise); mocks.open.mockResolvedValue(["/a.png", "/b.png"]);
- render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Pick images…"}));
+ render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Add images"}));
  fireEvent.click(await screen.findByRole("button", {name: /^Recompress/}));
  await screen.findByRole("button", {name: "Recompress 2 images"});
  mocks.open.mockResolvedValue("/output"); fireEvent.click(screen.getByRole("button", {name: "Recompress 2 images"}));
  await waitFor(() => expect(mocks.image).toHaveBeenCalledTimes(1));
  fireEvent.click(screen.getByRole("button", {name: "Remove a.png"}));
- mocks.open.mockResolvedValue(["/a.png"]); fireEvent.click(screen.getByRole("button", {name: "Pick images…"}));
+ mocks.open.mockResolvedValue(["/a.png"]); fireEvent.click(screen.getByRole("button", {name: "Add images"}));
  await screen.findByRole("button", {name: "Remove a.png"});
  await act(async () => request.resolve("job"));
  expect(screen.getByRole("button", {name: "Remove a.png"})).toBeTruthy();
@@ -102,8 +102,8 @@ it("recompress completion cannot remove a same-path replacement after remove/re-
 it("recompress stays busy after route remount and releases after failed enqueue", async () => {
  let fail!: (error: Error) => void;
  mocks.image.mockReturnValue(new Promise((_, reject) => {fail = reject;}));
- mocks.open.mockResolvedValue(["/a.png", "/b.png"]);
- const first = render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Pick images…"}));
+ mocks.open.mockResolvedValue(["/a.jpg", "/b.png"]);
+ const first = render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Add images"}));
  fireEvent.click(await screen.findByRole("button", {name: /^Recompress/}));
  await screen.findByRole("button", {name: "Recompress 2 images"});
  mocks.open.mockResolvedValue("/output"); fireEvent.click(screen.getByRole("button", {name: "Recompress 2 images"}));
@@ -120,7 +120,7 @@ it("recompress stays busy after route remount and releases after failed enqueue"
 });
 it("old recompress completion preserves a newer watermark edit for the same source", async () => {
  const request = deferred(); mocks.image.mockReturnValue(request.promise); mocks.open.mockResolvedValue(["/a.png"]);
- render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Pick images…"}));
+ render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Add images"}));
  fireEvent.click(await screen.findByRole("button", {name: /^Recompress/}));
  mocks.open.mockResolvedValue("/output"); fireEvent.click(screen.getByRole("button", {name: "Recompress 1 image"}));
  await waitFor(() => expect(mocks.image).toHaveBeenCalledTimes(1));
@@ -153,7 +153,7 @@ for (const tool of ["image", "metadata", "convert"] as const) it(`${tool} retain
  run.mockReturnValue(new Promise((_, fail) => { reject = fail; }));
  mocks.open.mockResolvedValue([tool === "image" ? "/a.png" : tool === "metadata" ? "/a.mp3" : "/a.pdf"]);
  const first = render(page(tool));
- fireEvent.click(screen.getByRole("button", {name: tool === "image" ? "Pick images…" : tool === "metadata" ? "Pick files…" : "Add files"}));
+ fireEvent.click(screen.getByRole("button", {name: tool === "image" ? "Add images" : tool === "metadata" ? "Pick files…" : "Add files"}));
  if (tool === "image") {
   fireEvent.click(await screen.findByRole("button", {name: /^Resize/}));
   fireEvent.click(screen.getByRole("button", {name: "Resize image"}));
@@ -173,14 +173,14 @@ it("removed and re-added image does not receive its retired off-route failure", 
  let reject!: (error: Error) => void;
  mocks.image.mockReturnValue(new Promise((_, fail) => {reject = fail;}));
  mocks.open.mockResolvedValue(["/a.png"]);
- const first = render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Pick images…"}));
+ const first = render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Add images"}));
  fireEvent.click(await screen.findByRole("button", {name: /^Resize/}));
  fireEvent.click(screen.getByRole("button", {name: "Resize image"}));
  await waitFor(() => expect(mocks.image).toHaveBeenCalledTimes(1));
  first.unmount(); const second = render(page("image"));
  fireEvent.click(screen.getByRole("button", {name: "Remove a.png"}));
  second.unmount(); render(page("image"));
- fireEvent.click(screen.getByRole("button", {name: "Pick images…"}));
+ fireEvent.click(screen.getByRole("button", {name: "Add images"}));
  await screen.findByRole("button", {name: "Remove a.png"});
  await act(async () => reject(new Error("Retired failure")));
  expect(screen.queryByText("Retired failure")).toBeNull();
@@ -189,7 +189,7 @@ it("image Save cancellation releases busy while preserving newer retained fields
  let resolve!: (value: null) => void;
  mocks.save.mockReturnValue(new Promise(done => {resolve = done;}));
  mocks.open.mockResolvedValue(["/a.png"]);
- const first = render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Pick images…"}));
+ const first = render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Add images"}));
  fireEvent.click(await screen.findByRole("button", {name: /^Resize/}));
  fireEvent.click(screen.getByRole("button", {name: "Resize image"}));
  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
@@ -234,7 +234,7 @@ it("retains Resize failure through the actual Watermark selection and route remo
  let reject!: (error: Error) => void;
  mocks.image.mockReturnValue(new Promise((_, fail) => {reject = fail;}));
  mocks.open.mockResolvedValue(["/a.png"]);
- const first = render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Pick images…"}));
+ const first = render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Add images"}));
  fireEvent.click(await screen.findByRole("button", {name: /^Resize/}));
  fireEvent.click(screen.getByRole("button", {name: "Resize image"}));
  await waitFor(() => expect(mocks.image).toHaveBeenCalledTimes(1));

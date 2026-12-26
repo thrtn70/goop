@@ -518,12 +518,15 @@ body {
 .workspace-heading h2 { font-size:20px; font-weight:600; line-height:24px; letter-spacing:-.02em; }
 .workspace-description { margin-top:5px; color:oklch(var(--fg-muted)); font-size:12px; line-height:1.55; }
 .workspace-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
-.workspace-source-scroll { flex:1; min-height:0; overflow:auto; padding:0 24px 20px; }
+/* A tall notice gives way and scrolls before the list below it loses its last row. */
+.workspace-notice { position:relative; flex:0 1 auto; min-height:0; overflow:auto; padding:0 24px; }
+.workspace-source-scroll { position:relative; flex:1; min-height:0; overflow:auto; padding:0 24px 20px; }
+.workspace-notice + .workspace-source-scroll { min-height:64px; }
 .workspace-list { min-width:0; }
 .workspace-output { flex-shrink:0; min-height:80px; padding:16px 24px; border-top:1px solid oklch(var(--border-subtle)); font-size:12px; overflow-wrap:anywhere; }
 .workspace-inspector { display:flex; flex-direction:column; min-width:0; min-height:0; padding:20px; gap:20px; border-left:1px solid oklch(var(--border-subtle)); background:oklch(var(--surface-1)); }
 .workspace-inspector h3 { font-size:14px; font-weight:600; }
-.workspace-inspector-scroll { flex:1; min-height:0; overflow:auto; padding:2px; margin:-2px; }
+.workspace-inspector-scroll { position:relative; flex:1; min-height:0; overflow:auto; padding:2px; margin:-2px; }
 /* In a short window the player gives way, never the action bar: the slot and each wrapper below it may shrink
    (min-height:0), and the media scales inside its box. Nothing above the bar clips, so the bar stays whole. */
 .workspace-inspector-media { display:flex; flex-direction:column; flex:0 1 auto; min-height:0; }
@@ -558,7 +561,7 @@ body {
 @media (max-width:1099px) {
   .workspace-frame.has-inspector { grid-template-columns:minmax(0,1fr) 256px; }
   .workspace-heading { padding-left:16px; padding-right:16px; }
-  .workspace-source-scroll { padding-left:16px; padding-right:16px; }
+  .workspace-notice, .workspace-source-scroll { padding-left:16px; padding-right:16px; }
   .workspace-output { padding-left:16px; padding-right:16px; }
   .workspace-inspector { padding:16px; }
 }

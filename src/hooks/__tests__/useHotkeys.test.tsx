@@ -105,8 +105,8 @@ describe("useHotkeys", () => {
     expect(useAppStore.getState().pendingFilePicker).toBe(1);
   });
 
-  it("Cmd+O on /compress stays on compress and still increments pendingFilePicker", () => {
-    mountHost("/compress");
+  it.each(["/compress", "/image"])("Cmd+O on %s stays there and still increments pendingFilePicker", (route) => {
+    mountHost(route);
     pressMod("o");
     expect(navigateMock).not.toHaveBeenCalled();
     expect(useAppStore.getState().pendingFilePicker).toBe(1);

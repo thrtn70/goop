@@ -69,7 +69,7 @@ export default function CommandPalette() {
     {
       id: "act-open-picker",
       label: "Open file picker",
-      hint: "Convert or compress local files",
+      hint: "Add files to Convert, Compress or Image",
       shortcut: `${mod}O`,
       group: "Actions",
       run: () => {

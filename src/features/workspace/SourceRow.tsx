@@ -1,7 +1,6 @@
-import { useId } from "react";
-import { File, X } from "lucide-react";
 import type { ProbeState } from "@/hooks/useProbe";
 import type { BatchState } from "./batchStamp";
+import WorkspaceRow from "./WorkspaceRow";
 import {
   claimResponsivenessAction,
   expectsResponsivenessAction,
@@ -45,10 +44,6 @@ export default function SourceRow({
   onRetry: () => void;
   onResponsivenessAction?: (action: SourceRowResponsivenessAction) => void;
 }) {
-  // The select button's aria-label replaces its content, so the probe facts,
-  // tag and settings line are attached as its description instead.
-  const factsId = useId();
-  const summaryId = useId();
   const p = state.phase === "ready" ? state.probe : null;
   const metadata = p
     ? [
@@ -88,64 +83,30 @@ export default function SourceRow({
     }
   };
   return (
-    <li
-      className={`border-b border-subtle px-3 py-3 ${selected ? "bg-accent-subtle" : "hover:bg-surface-1"}`}
+    <WorkspaceRow
+      name={sourceName(path)}
+      path={path}
+      selected={selected}
+      measured={Boolean(sourceId)}
+      facts={metadata ??
+        (state.phase === "probing"
+          ? "Inspecting source…"
+          : "Inspection failed")}
+      summary={summary && (
+        <>
+          {batchState && (
+            <span className={batchState === "batch"
+              ? "shrink-0 rounded-full border border-accent/45 bg-accent-subtle px-1.5 font-semibold text-accent"
+              : "shrink-0 rounded-full border bg-surface-2 px-1.5 font-semibold text-fg-secondary"}>
+              {batchState === "batch" ? "Batch" : "Edited"}
+            </span>
+          )}
+          <span className="truncate" title={summary}>{summary}</span>
+        </>
+      )}
+      onSelect={(event) => runAction("select", event.nativeEvent.isTrusted, onSelect)}
+      onRemove={(event) => runAction("remove", event.nativeEvent.isTrusted, onRemove)}
     >
-      <div className="flex min-w-0 items-center gap-3">
-        <button
-          type="button"
-          aria-label={`Select ${sourceName(path)}`}
-          aria-pressed={selected}
-          aria-describedby={summary ? `${factsId} ${summaryId}` : factsId}
-          data-responsiveness-role={sourceId ? "button" : undefined}
-          data-responsiveness-name={sourceId ? `Select ${sourceName(path)}` : undefined}
-          onClick={(event) => runAction("select", event.nativeEvent.isTrusted, onSelect)}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded text-left focus-visible:outline-accent"
-        >
-          <File
-            size={24}
-            aria-hidden="true"
-            className="shrink-0 text-fg-secondary"
-          />
-          <span className="min-w-0">
-            <span
-              className="block truncate text-sm font-medium text-fg"
-              title={path}
-            >
-              {sourceName(path)}
-            </span>
-            <span id={factsId} className="block text-xs text-fg-secondary">
-              {metadata ??
-                (state.phase === "probing"
-                  ? "Inspecting source…"
-                  : "Inspection failed")}
-            </span>
-            {summary && (
-              <span id={summaryId} className="mt-1 flex min-w-0 items-center gap-2 text-xs text-fg-secondary">
-                {batchState && (
-                  <span className={batchState === "batch"
-                    ? "shrink-0 rounded-full border border-accent/45 bg-accent-subtle px-1.5 font-semibold text-accent"
-                    : "shrink-0 rounded-full border bg-surface-2 px-1.5 font-semibold text-fg-secondary"}>
-                    {batchState === "batch" ? "Batch" : "Edited"}
-                  </span>
-                )}
-                <span className="truncate" title={summary}>{summary}</span>
-              </span>
-            )}
-          </span>
-        </button>
-        <button
-          type="button"
-          aria-label={`Remove ${sourceName(path)}`}
-          data-responsiveness-role={sourceId ? "button" : undefined}
-          data-responsiveness-name={sourceId ? `Remove ${sourceName(path)}` : undefined}
-          onClick={(event) => runAction("remove", event.nativeEvent.isTrusted, onRemove)}
-          className="rounded p-2 text-fg-secondary hover:text-error"
-        >
-          <X size={16} aria-hidden="true" />
-          <span className="sr-only">Remove</span>
-        </button>
-      </div>
       {problem && <p className="mt-2 text-xs text-warning">{problem}</p>}
       {edited && (
         <p className="mt-2 text-xs text-fg-secondary">
@@ -161,6 +122,6 @@ export default function SourceRow({
           Try again
         </button>
       )}
-    </li>
+    </WorkspaceRow>
   );
 }

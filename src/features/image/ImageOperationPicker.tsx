@@ -1,10 +1,3 @@
-/**
- * Operation picker for the Image Workshop route. Mirrors the layout +
- * `aria-pressed` interaction model used by `PdfOperationPicker` so the
- * two surfaces feel like siblings. Every operation stays available:
- * Recompress acts on all loaded images, the others on the selected one.
- */
-
 export type ImageOperationKind =
   | "rotate"
   | "resize"
@@ -13,116 +6,45 @@ export type ImageOperationKind =
   | "recompress"
   | "app_icon";
 
-interface ImageOperationPickerProps {
-  selected: ImageOperationKind;
-  onSelect: (kind: ImageOperationKind) => void;
-  /** How many images are loaded. */
-  count: number;
-}
-
-interface Option {
-  kind: ImageOperationKind;
-  label: string;
-  hint: string;
-  /** Acts on every loaded image rather than the selected one. */
-  allImages?: boolean;
-  /** Phases 5-7 ops are listed in the picker but disabled with a "coming
-   *  soon" tag until their phase lands. Keeps the surface stable across
-   *  the release window without lying about availability. */
-  comingSoon?: boolean;
-}
-
-const OPTIONS: Option[] = [
-  {
-    kind: "rotate",
-    label: "Rotate",
-    hint: "Spin 90°, 180°, or 270° clockwise",
-  },
-  {
-    kind: "resize",
-    label: "Resize",
-    hint: "Change pixel dimensions or scale by %",
-  },
-  {
-    kind: "crop",
-    label: "Crop",
-    hint: "Trim to a rectangle with aspect-ratio presets",
-  },
-  {
-    kind: "watermark",
-    label: "Watermark",
-    hint: "Overlay text in a corner of the image",
-  },
-  {
-    kind: "recompress",
-    label: "Recompress",
-    hint: "Re-encode every loaded image at the same quality",
-    allImages: true,
-  },
-  {
-    kind: "app_icon",
-    label: "App icon",
-    hint: ".icns / .ico / favicon PNG set from one source image",
-  },
+const OPTIONS: readonly { kind: ImageOperationKind; label: string; hint: string }[] = [
+  { kind: "rotate", label: "Rotate", hint: "Spin 90°, 180°, or 270° clockwise" },
+  { kind: "resize", label: "Resize", hint: "Change pixel dimensions or scale by %" },
+  { kind: "crop", label: "Crop", hint: "Trim to a rectangle with aspect-ratio presets" },
+  { kind: "watermark", label: "Watermark", hint: "Overlay text in a corner of the image" },
+  { kind: "recompress", label: "Recompress", hint: "Save images again without changing their format" },
+  { kind: "app_icon", label: "App icon", hint: ".icns / .ico / favicon PNG set from one source image" },
 ];
 
-export default function ImageOperationPicker({
-  selected,
-  onSelect,
-  count,
-}: ImageOperationPickerProps) {
+/** A saved operation this version doesn't offer falls back to the first one. */
+export function offeredOperation(saved: string): ImageOperationKind {
+  return OPTIONS.find((option) => option.kind === saved)?.kind ?? "rotate";
+}
+
+export default function ImageOperationPicker({ selected, onSelect }: {
+  selected: ImageOperationKind;
+  onSelect: (kind: ImageOperationKind) => void;
+}) {
   return (
-    <div role="group" aria-label="Image operation" className="flex flex-col gap-2">
-      {OPTIONS.map((opt) => {
-        const disabled = opt.comingSoon;
-        const active = selected === opt.kind;
-        return (
+    <div className="flex flex-col gap-2">
+      <div role="group" aria-label="Image operation" className="grid grid-cols-2 gap-2">
+        {OPTIONS.map(({ kind, label, hint }) => (
           <button
-            key={opt.kind}
+            key={kind}
             type="button"
-            aria-pressed={active}
-            disabled={disabled}
-            onClick={() => onSelect(opt.kind)}
-            className={`flex items-start gap-3 rounded-lg border p-3 text-left transition duration-fast ease-out ${
-              active
-                ? "border-accent bg-accent-subtle"
-                : "border-subtle bg-surface-1 enabled:hover:border-accent/60"
-            } ${disabled ? "cursor-not-allowed opacity-40" : ""}`}
+            aria-pressed={kind === selected}
+            title={hint}
+            onClick={() => onSelect(kind)}
+            className={`btn-press rounded-md border px-3 py-2 text-left text-sm font-medium transition duration-fast ease-out ${
+              kind === selected
+                ? "border-accent bg-accent-subtle text-fg"
+                : "border-subtle bg-surface-1 text-fg-secondary hover:border-accent/60 hover:text-fg"
+            }`}
           >
-            <span
-              className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
-                active ? "border-accent bg-accent" : "border-fg-muted"
-              }`}
-              aria-hidden="true"
-            >
-              {active && (
-                <span
-                  className="h-1.5 w-1.5 rounded-full bg-accent-fg"
-                  aria-hidden="true"
-                />
-              )}
-            </span>
-            <span>
-              <span className="block text-sm font-medium text-fg">
-                {opt.label}
-                {/* Badge text is --fg-secondary, not --fg-muted: muted cannot
-                    clear AA against --surface-3 (4.00:1). */}
-                {opt.comingSoon && (
-                  <span className="ml-2 rounded bg-surface-3 px-1.5 py-0.5 text-xs uppercase tracking-wider text-fg-secondary">
-                    soon
-                  </span>
-                )}
-              </span>
-              <span className="block text-xs text-fg-muted">
-                {opt.hint}
-                {!opt.comingSoon && count > 1 && !opt.allImages && (
-                  <> (selected image)</>
-                )}
-              </span>
-            </span>
+            {label}
           </button>
-        );
-      })}
+        ))}
+      </div>
+      <p className="text-xs text-fg-secondary">{OPTIONS.find((option) => option.kind === selected)?.hint}</p>
     </div>
   );
 }

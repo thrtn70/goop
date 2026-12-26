@@ -106,7 +106,7 @@ For Twitter/X, Instagram reels, members-only YouTube, Patreon-via-Kemono, age-ga
 | Command palette | `⌘K` | `Ctrl+K` |
 | Jump to a page — Extract, Convert, Image, Recognize, Metadata, Compress, History, Settings, in that order | `⌘1`–`⌘8` | `Ctrl+1`–`Ctrl+8` |
 | Focus URL input (Extract) | `⌘N` | `Ctrl+N` |
-| Open file picker (Convert / Compress) | `⌘O` | `Ctrl+O` |
+| Open file picker (Convert / Compress / Image) | `⌘O` | `Ctrl+O` |
 | Settings | `⌘,` | `Ctrl+,` |
 | Toggle queue sidebar | `⌘⇧Q` | `Ctrl+Shift+Q` |
 | Quick View on a focused History row | `Space` | `Space` |

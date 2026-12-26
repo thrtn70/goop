@@ -136,8 +136,8 @@ type AppStoreState = {
    */
   pendingFocusUrlInput: number;
   /**
-   * Phase H: counter that increments each time Cmd+O fires. Convert and
-   * Compress pages watch this and trigger their file picker when it changes.
+   * Phase H: counter that increments each time Cmd+O fires. The pages in
+   * FILE_PICKER_ROUTES watch this and open their file picker when it changes.
    */
   pendingFilePicker: number;
   /** `job_id` (as a string key) -> filesystem path to cached thumbnail PNG. */
