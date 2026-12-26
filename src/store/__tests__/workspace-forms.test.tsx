@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import ImageWatermarkFlow from "@/features/image/ImageWatermarkFlow";
+import { Settings as WatermarkSettings } from "@/features/image/ImageWatermarkFlow";
 import PdfMetadataForm from "@/features/pdf/PdfMetadataForm";
 import { WorkspaceDraftProvider } from "../workspaceDrafts";
 const mocks = vi.hoisted(() => ({ save: vi.fn(), write: vi.fn() }));
@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ save: mocks.save }));
 vi.mock("@/ipc/commands", () => ({ api: {}, imageWatermark: mocks.write, pdfSetMetadata: mocks.write }));
 afterEach(cleanup);
 it("restores image text only for its source without opening a save dialog", () => {
- const view = (file: string) => <WorkspaceDraftProvider tool="image"><ImageWatermarkFlow file={file} onDone={() => {}} /></WorkspaceDraftProvider>;
+ const view = (file: string) => <WorkspaceDraftProvider tool="image"><WatermarkSettings file={file} files={[file]} /></WorkspaceDraftProvider>;
  const first = render(view("/a.png"));
  fireEvent.change(screen.getByRole("textbox"), { target: { value: "unfinished text" } });
  first.unmount();

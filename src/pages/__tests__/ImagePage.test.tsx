@@ -28,7 +28,7 @@ function deferred() {
 const page = () => render(<MemoryRouter><ImagePage /></MemoryRouter>);
 async function add(...paths: string[]) {
   mocks.open.mockResolvedValueOnce(paths);
-  fireEvent.click(screen.getByRole("button", { name: "Pick images…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add images" }));
   for (const path of paths) await screen.findByRole("button", { name: `Remove ${path.slice(1)}` });
 }
 const operation = (name: string) => within(screen.getByRole("group", { name: "Image operation" })).getByRole("button", { name: new RegExp(`^${name}`) });
@@ -36,7 +36,7 @@ const chooseOperation = (name: string) => fireEvent.click(operation(name));
 const pressed = (name: string) => screen.getByRole("button", { name }).getAttribute("aria-pressed");
 const width = () => (screen.getByLabelText(/Width/) as HTMLInputElement).value;
 const quality = () => (screen.getByRole("slider") as HTMLInputElement).value;
-const selectImage = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const selectImage = (name: string) => fireEvent.click(screen.getByRole("button", { name: `Select ${name}` }));
 const operationPressed = (name: string) => operation(name).getAttribute("aria-pressed");
 
 it("keeps Crop chosen when a second image is added, and crops the newly added image", async () => {
@@ -45,7 +45,7 @@ it("keeps Crop chosen when a second image is added, and crops the newly added im
   chooseOperation("Crop");
   await add("/b.jpg");
   expect(operationPressed("Crop")).toBe("true");
-  expect(pressed("b.jpg")).toBe("true");
+  expect(pressed("Select b.jpg")).toBe("true");
   expect(rendered.container.querySelector("img")?.getAttribute("src")).toBe("asset:///b.jpg");
   expect(screen.getByText(/Applies to b\.jpg/)).toBeTruthy();
 });
@@ -60,7 +60,7 @@ it("rotates only the selected image and keeps the other loaded", async () => {
   expect(mocks.image.mock.calls[0][0]).toMatchObject({ kind: "rotate", input: "/a.jpg" });
   await waitFor(() => expect(screen.queryByRole("button", { name: "Remove a.jpg" })).toBeNull());
   expect(screen.getByRole("button", { name: "Remove b.jpg" })).toBeTruthy();
-  expect(pressed("b.jpg")).toBe("true");
+  expect(pressed("Select b.jpg")).toBe("true");
 });
 
 it("switching the selected image restores that image's own draft", async () => {
@@ -87,7 +87,7 @@ it("removing the selected image selects the last remaining one", async () => {
   await add("/a.jpg", "/b.jpg", "/c.jpg");
   selectImage("b.jpg");
   fireEvent.click(screen.getByRole("button", { name: "Remove b.jpg" }));
-  expect(pressed("c.jpg")).toBe("true");
+  expect(pressed("Select c.jpg")).toBe("true");
 });
 
 it("keeps an unfinished Rotate draft when Recompress on the same image is accepted, clearing only Recompress", async () => {
@@ -337,8 +337,8 @@ it("an Image draft saved before selection existed restores with its operation an
     render(<MemoryRouter><FreshImagePage /></MemoryRouter>);
     await screen.findByRole("button", { name: "Remove b.jpg" });
     expect(operationPressed("Crop")).toBe("true");
-    expect(pressed("b.jpg")).toBe("true");
-    expect(pressed("a.jpg")).toBe("false");
+    expect(pressed("Select b.jpg")).toBe("true");
+    expect(pressed("Select a.jpg")).toBe("false");
   } finally {
     cleanup();
     vi.unstubAllGlobals();
@@ -401,18 +401,18 @@ it("the chosen image stays chosen when Image is left and opened again", async ()
   selectImage("a.jpg");
   first.unmount();
   page();
-  expect(pressed("a.jpg")).toBe("true");
+  expect(pressed("Select a.jpg")).toBe("true");
   expect(screen.getByText("Applies to a.jpg")).toBeTruthy();
 });
 
 it("images with the same name show their full paths in the list and the scope", async () => {
   page();
   mocks.open.mockResolvedValueOnce(["/photos/export.jpg", "/downloads/export.jpg"]);
-  fireEvent.click(screen.getByRole("button", { name: "Pick images…" }));
-  await screen.findByRole("button", { name: "/downloads/export.jpg" });
+  fireEvent.click(screen.getByRole("button", { name: "Add images" }));
+  await screen.findByRole("button", { name: "Select /downloads/export.jpg" });
   expect(screen.getByText("Applies to /downloads/export.jpg")).toBeTruthy();
   selectImage("/photos/export.jpg");
-  expect(pressed("/photos/export.jpg")).toBe("true");
+  expect(pressed("Select /photos/export.jpg")).toBe("true");
   expect(screen.getByText("Applies to /photos/export.jpg")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Remove /photos/export.jpg" })).toBeTruthy();
 });

@@ -28,10 +28,10 @@ it("dropping an already-loaded image keeps the chosen image", async () => {
   render(<MemoryRouter><ImagePage /></MemoryRouter>);
   await waitFor(() => expect(receiver.drop).not.toBeNull());
   drop("/a.jpg", "/b.jpg");
-  fireEvent.click(screen.getByRole("button", { name: "a.jpg" }));
+  fireEvent.click(screen.getByRole("button", { name: "Select a.jpg" }));
   drop("/b.jpg");
   expect(screen.getAllByRole("button", { name: /^Remove / })).toHaveLength(2);
-  expect(pressed("a.jpg")).toBe("true");
+  expect(pressed("Select a.jpg")).toBe("true");
 });
 
 it("dropping a new image selects it", async () => {
@@ -39,16 +39,16 @@ it("dropping a new image selects it", async () => {
   await waitFor(() => expect(receiver.drop).not.toBeNull());
   drop("/a.jpg");
   drop("/b.jpg");
-  fireEvent.click(screen.getByRole("button", { name: "a.jpg" }));
+  fireEvent.click(screen.getByRole("button", { name: "Select a.jpg" }));
   drop("/c.jpg");
-  expect(pressed("c.jpg")).toBe("true");
+  expect(pressed("Select c.jpg")).toBe("true");
 });
 
 it("adds the images from a mixed drop and names the files it skipped", async () => {
   await page();
   drop("/a.png", "/b.txt", "/Users/me/clip.mov");
   expect(screen.getAllByRole("button", { name: /^Remove / })).toHaveLength(1);
-  expect(pressed("a.png")).toBe("true");
+  expect(pressed("Select a.png")).toBe("true");
   expect(note().textContent).toContain("Skipped 2 files Image Workshop can't read");
   expect(within(note()).getByText("b.txt")).toBeTruthy();
   expect(within(note()).getByText("clip.mov")).toBeTruthy();
@@ -57,13 +57,13 @@ it("adds the images from a mixed drop and names the files it skipped", async () 
 it("names an unsupported drop and keeps the images, choice and operation", async () => {
   await page();
   drop("/a.png", "/b.png");
-  fireEvent.click(screen.getByRole("button", { name: "a.png" }));
+  fireEvent.click(screen.getByRole("button", { name: "Select a.png" }));
   fireEvent.click(screen.getByRole("button", { name: /^Resize/ }));
   drop("/notes.txt");
   expect(note().textContent).toContain("Skipped 1 file Image Workshop can't read");
   expect(within(note()).getByText("notes.txt")).toBeTruthy();
   expect(screen.getAllByRole("button", { name: /^Remove / })).toHaveLength(2);
-  expect(pressed("a.png")).toBe("true");
+  expect(pressed("Select a.png")).toBe("true");
   expect(screen.getByRole("button", { name: /^Resize/, pressed: true })).toBeTruthy();
 });
 
@@ -78,9 +78,9 @@ it("clears the note after a drop with nothing to skip", async () => {
 it("names picked files it can't read", async () => {
   await page();
   dialog.open.mockResolvedValueOnce(["/a.png", "/b.txt"]);
-  fireEvent.click(screen.getByRole("button", { name: "Pick images…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add images" }));
   await waitFor(() => expect(note().textContent).toContain("b.txt"));
-  expect(pressed("a.png")).toBe("true");
+  expect(pressed("Select a.png")).toBe("true");
 });
 
 it("announces the same skipped drop again", async () => {
@@ -124,4 +124,34 @@ it("offers nothing to open for ten skipped names", async () => {
   drop(...Array.from({ length: 10 }, (_, i) => `/note${i}.txt`));
   expect(within(note()).getAllByRole("listitem")).toHaveLength(10);
   expect(screen.queryByText(/more skipped/)).toBeNull();
+});
+
+it("says an image was already added and changes nothing else", async () => {
+  await page();
+  drop("/a.png", "/b.png");
+  fireEvent.click(screen.getByRole("button", { name: "Select a.png" }));
+  drop("/b.png");
+  expect(note().textContent).toBe("1 image was already added.");
+  expect(within(note()).queryByRole("listitem")).toBeNull();
+  drop("/a.png", "/b.png");
+  expect(note().textContent).toBe("2 images were already added.");
+  expect(screen.getAllByRole("button", { name: /^Select / })).toHaveLength(2);
+  expect(pressed("Select a.png")).toBe("true");
+});
+
+it("adds the new images from a drop that repeats some", async () => {
+  await page();
+  drop("/a.png");
+  drop("/a.png", "/b.png");
+  expect(note().textContent).toBe("1 image was already added.");
+  expect(pressed("Select b.png")).toBe("true");
+});
+
+it("mentions repeats next to the files it skipped", async () => {
+  await page();
+  drop("/a.png");
+  drop("/a.png", "/b.txt");
+  expect(note().textContent).toContain("Skipped 1 file Image Workshop can't read");
+  expect(note().textContent).toContain("1 image was already added.");
+  expect(within(note()).getAllByRole("listitem").map(item => item.textContent)).toEqual(["b.txt"]);
 });

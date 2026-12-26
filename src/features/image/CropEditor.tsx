@@ -1,119 +1,117 @@
-import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
-import { useCallback, useMemo } from "react";
-import Cropper, { type Area, type Point } from "react-easy-crop";
+import { useCallback, useMemo, useState } from "react";
+import Cropper from "react-easy-crop";
+import type { Area, Point } from "react-easy-crop";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
 import type { CropRect } from "@/types";
 
-/** Pixel-space rect emitted to the parent flow on every crop change.
- *  Mirrors the `goop_core::CropRect` shape so the parent can hand it
- *  straight to the IPC builder without mapping. */
+/** Source pixels, as the crop engine expects them. */
 export type EditorRect = CropRect;
 
-export type AspectPreset = "free" | "1:1" | "4:3" | "16:9";
+type AspectPreset = "free" | "1:1" | "4:3" | "16:9";
 
-interface CropEditorProps {
-  /** Absolute filesystem path to the source image. The editor wraps
-   *  it via `convertFileSrc` so the Tauri asset protocol serves it
-   *  to the WebView with the correct CSP allowance. */
-  file: string;
-  /** Called whenever the user finishes a drag / zoom adjustment with
-   *  the current rectangle in source-pixel coordinates. */
-  onChange: (rect: EditorRect | null) => void;
-}
+const ASPECTS: { value: AspectPreset; label: string; ratio?: number }[] = [
+  { value: "free", label: "Free" },
+  { value: "1:1", label: "1:1", ratio: 1 },
+  { value: "4:3", label: "4:3", ratio: 4 / 3 },
+  { value: "16:9", label: "16:9", ratio: 16 / 9 },
+];
 
-function aspectOf(preset: AspectPreset): number | undefined {
-  switch (preset) {
-    case "1:1":
-      return 1;
-    case "4:3":
-      return 4 / 3;
-    case "16:9":
-      return 16 / 9;
-    case "free":
-      return undefined;
-  }
-}
+const useAspect = () => useWorkspaceDraftState<AspectPreset>("CropEditor.aspect", "free");
+const usePosition = () => useWorkspaceDraftState<Point>("CropEditor.crop", { x: 0, y: 0 });
+const useZoom = () => useWorkspaceDraftState("CropEditor.zoom", 1);
 
 /**
- * react-easy-crop wrapper with an aspect-ratio preset toolbar. The
- * `Cropper` component renders absolutely positioned inside the
- * surrounding `relative` div — it needs an explicit pixel height,
- * which we set to `h-96` (24rem) below.
- *
- * Switching aspect presets does *not* discard the current crop —
- * react-easy-crop reconciles the box to the new ratio while keeping
- * it centred on the current focus. The user can still nudge from
- * there.
+ * The picture with its crop box. Changing the aspect keeps the current crop:
+ * react-easy-crop fits the box to the new ratio around the same focus.
  */
-export default function CropEditor({ file, onChange }: CropEditorProps) {
-  const [aspect, setAspect] = useWorkspaceDraftState<AspectPreset>("CropEditor.aspect", "free");
-  const [crop, setCrop] = useWorkspaceDraftState("CropEditor.crop", { x: 0, y: 0 });
-  const [zoom, setZoom] = useWorkspaceDraftState("CropEditor.zoom", 1);
+export function CropCanvas({ file, onChange }: {
+  file: string;
+  /** The rectangle on screen, on every change; null when there is no picture to crop. */
+  onChange: (rect: EditorRect | null) => void;
+}) {
+  const [aspect] = useAspect();
+  const [crop, setCrop] = usePosition();
+  const [zoom, setZoom] = useZoom();
+  const [failed, setFailed] = useState(false);
 
-  // convertFileSrc is a stable synchronous helper but we memoize so
-  // the Cropper's `image` prop doesn't churn each render and force a
-  // reload.
-  const imageSrc = useMemo(() => convertFileSrc(file), [file]);
+  // A stable address, so the picture isn't loaded again on every render.
+  const image = useMemo(() => convertFileSrc(file), [file]);
 
   const onCropChange = useCallback(
-    (next: Point) => setCrop(current => (current.x === next.x && current.y === next.y ? current : next)),
+    (next: Point) => setCrop((current) => (current.x === next.x && current.y === next.y ? current : next)),
     [setCrop],
   );
 
-  const onCropComplete = useCallback(
-    (_croppedArea: Area, croppedAreaPixels: Area) => {
-      // `Area` from react-easy-crop is in fractional pixels relative
-      // to the natural image dimensions — round before handing to
-      // the Rust side which expects integer `u32` coords.
-      onChange({
-        x: Math.max(0, Math.round(croppedAreaPixels.x)),
-        y: Math.max(0, Math.round(croppedAreaPixels.y)),
-        width: Math.max(1, Math.round(croppedAreaPixels.width)),
-        height: Math.max(1, Math.round(croppedAreaPixels.height)),
-      });
-    },
+  // The library reports fractions of a pixel, and no usable size until the picture is measured.
+  const onCropAreaChange = useCallback(
+    (_area: Area, pixels: Area) => onChange(pixels.width > 0 && pixels.height > 0 ? {
+      x: Math.max(0, Math.round(pixels.x)),
+      y: Math.max(0, Math.round(pixels.y)),
+      width: Math.max(1, Math.round(pixels.width)),
+      height: Math.max(1, Math.round(pixels.height)),
+    } : null),
     [onChange],
   );
 
-  const presets: AspectPreset[] = ["free", "1:1", "4:3", "16:9"];
+  const onError = useCallback(() => {
+    setFailed(true);
+    onChange(null);
+  }, [onChange]);
 
+  // The library positions itself inside this box, so the box needs a height of its own.
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="text-fg-muted">Aspect:</span>
-        {presets.map((preset) => (
-          <button
-            key={preset}
-            type="button"
-            aria-pressed={aspect === preset}
-            onClick={() => setAspect(preset)}
-            className={`btn-press rounded-md px-3 py-1.5 transition duration-fast ease-out ${
-              aspect === preset
-                ? "bg-accent text-accent-fg"
-                : "bg-surface-2 text-fg-secondary hover:bg-surface-3 hover:text-fg"
-            }`}
-          >
-            {preset === "free" ? "Free" : preset}
-          </button>
-        ))}
-      </div>
-
-      <div className="relative h-96 overflow-hidden rounded-lg border border-subtle bg-surface-0">
+    <div className="relative mb-4 h-96 shrink-0 [@media(max-height:700px)]:h-64 overflow-hidden rounded-lg border border-subtle bg-surface-0">
+      {failed ? (
+        <p className="flex h-full items-center justify-center p-6 text-center text-sm text-fg-secondary">
+          This image can&apos;t be shown here, so it can&apos;t be cropped.
+        </p>
+      ) : (
         <Cropper
-          image={imageSrc}
+          image={image}
           crop={crop}
           zoom={zoom}
-          aspect={aspectOf(aspect)}
+          aspect={ASPECTS.find((option) => option.value === aspect)?.ratio}
           onCropChange={onCropChange}
           onZoomChange={setZoom}
-          onCropComplete={onCropComplete}
+          // Not onCropComplete: after a resize that one reports the old position on the new size.
+          onCropAreaChange={onCropAreaChange}
+          mediaProps={{ onError }}
           showGrid
           objectFit="contain"
         />
-      </div>
+      )}
+    </div>
+  );
+}
 
-      <label className="flex items-center gap-3 text-xs text-fg-muted">
-        <span className="w-12">Zoom</span>
+export function CropControls() {
+  const [aspect, setAspect] = useAspect();
+  const [zoom, setZoom] = useZoom();
+  return (
+    <div className="flex flex-col gap-4">
+      <div role="group" aria-label="Crop aspect ratio" className="flex flex-col gap-2">
+        <span className="text-sm text-fg-secondary">Aspect</span>
+        <div className="flex flex-wrap gap-2 text-xs">
+          {ASPECTS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={aspect === option.value}
+              onClick={() => setAspect(option.value)}
+              className={`btn-press rounded-md px-3 py-1.5 transition duration-fast ease-out ${
+                aspect === option.value
+                  ? "bg-accent text-accent-fg"
+                  : "bg-surface-2 text-fg-secondary hover:bg-surface-3 hover:text-fg"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <span className="shrink-0 text-fg-secondary">Zoom</span>
         <input
           type="range"
           min={1}
@@ -121,9 +119,9 @@ export default function CropEditor({ file, onChange }: CropEditorProps) {
           step={0.05}
           value={zoom}
           onChange={(e) => setZoom(Number(e.target.value))}
-          className="flex-1 accent-accent"
+          className="min-w-0 flex-1 accent-accent"
         />
-        <span className="w-12 text-right tabular-nums">{zoom.toFixed(2)}×</span>
+        <span className="w-12 shrink-0 text-right tabular-nums text-fg">{zoom.toFixed(2)}×</span>
       </label>
     </div>
   );

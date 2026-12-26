@@ -1,91 +1,50 @@
-import { useWorkspaceOutcomeState } from "@/store/workspaceOutcomes";
-import { useWorkspaceOperation } from "@/store/workspaceOperations";
-import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import { save } from "@tauri-apps/plugin-dialog";
-import CropEditor, { type EditorRect } from "./CropEditor";
 import { api, imageCrop } from "@/ipc/commands";
-import { formatError } from "@/ipc/error";
-import { useAppStore } from "@/store/appStore";
+import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
+import { useWorkspaceOutcomeState } from "@/store/workspaceOutcomes";
+import { CropCanvas, CropControls, type EditorRect } from "./CropEditor";
+import ImageAction from "./ImageAction";
+import ImageOutputSummary from "./ImageOutputSummary";
+import { imageFormat, resultName } from "./imageNames";
+import { chosenImageScope, type ImageActionProps, type ImagePartProps } from "./imageParts";
 
-interface ImageCropFlowProps {
-  file: string;
-  onDone: () => void;
+/** What the canvas last reported; there is nothing to crop until it has. */
+const useRect = () => useWorkspaceOutcomeState<EditorRect | null>("ImageCropFlow.rect", null);
+
+function ImageCropCanvas({ file }: ImagePartProps) {
+  const [, setRect] = useRect();
+  return <CropCanvas file={file} onChange={setRect} />;
 }
 
-function basename(p: string): string {
-  return p.replace(/\\/g, "/").split("/").pop() ?? p;
+function CropSummary({ file, files }: ImagePartProps) {
+  const [rect] = useRect();
+  const settings = rect
+    ? [`Crop to ${rect.width} × ${rect.height} px`, imageFormat(file)]
+    : ["Crop"];
+  return <ImageOutputSummary total={files.length} settings={settings} />;
 }
 
-function stemOf(p: string): string {
-  const name = basename(p);
-  const dot = name.lastIndexOf(".");
-  return dot > 0 ? name.slice(0, dot) : name;
-}
-
-function extOf(p: string): string {
-  const name = basename(p);
-  const dot = name.lastIndexOf(".");
-  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "png";
-}
-
-/**
- * Interactive crop. Renders `CropEditor` (react-easy-crop wrapper) and
- * an Apply button. The editor reports the current rectangle in
- * source-pixel coords via `onChange`; we hand that straight to the
- * `imageCrop` IPC builder when the user picks an output path.
- */
-function ImageCropFlow({ file, onDone }: ImageCropFlowProps) {
-  const enqueueToast = useAppStore((s) => s.enqueueToast);
-  const [rect, setRect] = useWorkspaceOutcomeState<EditorRect | null>("ImageCropFlow.rect", null);
-  const { busy, begin } = useWorkspaceOperation();
-  const [error, setError] = useWorkspaceOutcomeState<string | null>("ImageCropFlow.error", null);
-
-  const canApply = rect !== null && !busy;
-
-  async function handleApply() {
-    if (!canApply || rect === null) return;
-    const finish = begin();
-    if (!finish) return;
-    setError(null);
-    try {
-      const ext = extOf(file);
-      const dest = await save({
-        defaultPath: `${stemOf(file)}-cropped.${ext}`,
-        title: "Save cropped image",
-      });
-      if (!dest) {
-        return;
-      }
-      await api.image.run(imageCrop(file, rect, dest));
-      enqueueToast({ variant: "success", title: "Image crop queued" });
-      onDone();
-    } catch (e) {
-      setError(formatError(e));
-    } finally {
-      finish();
-    }
-  }
-
+function CropAction({ file, onDone }: ImageActionProps) {
+  const [rect] = useRect();
   return (
-    <div className="flex flex-col gap-3">
-      <CropEditor file={file} onChange={setRect} />
-      <div className="flex items-center gap-3 border-t border-subtle pt-3">
-        <button
-          type="button"
-          disabled={!canApply}
-          onClick={() => void handleApply()}
-          className="btn-press rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-fg transition duration-fast ease-out enabled:hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {busy
-            ? "Saving…"
-            : rect === null
-              ? "Adjust the crop above"
-              : `Crop to ${rect.width}×${rect.height}`}
-        </button>
-        {error && <span className="text-xs text-error">{error}</span>}
-      </div>
-    </div>
+    <ImageAction
+      errorSlot="ImageCropFlow.error"
+      label={rect ? `Crop to ${rect.width}×${rect.height}` : "Adjust the crop"}
+      ready={rect !== null}
+      queuedMessage="Image crop queued"
+      onDone={onDone}
+      run={async () => {
+        if (!rect) return false;
+        const dest = await save({ defaultPath: resultName(file, "cropped"), title: "Save cropped image" });
+        if (!dest) return false;
+        await api.image.run(imageCrop(file, rect, dest));
+        return true;
+      }}
+    />
   );
 }
 
-export default withWorkspaceDrafts(ImageCropFlow, undefined, props => ["source", props.file], ["ImageCropFlow.", "CropEditor."]);
+export const Canvas = withWorkspaceDrafts(ImageCropCanvas, undefined, chosenImageScope);
+export const Settings = withWorkspaceDrafts(CropControls, undefined, chosenImageScope);
+export const Summary = withWorkspaceDrafts(CropSummary, undefined, chosenImageScope);
+export const Action = withWorkspaceDrafts(CropAction, undefined, chosenImageScope, ["ImageCropFlow.", "CropEditor."]);
