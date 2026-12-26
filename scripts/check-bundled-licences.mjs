@@ -20,7 +20,7 @@ export const LICENCE_TEXTS = Object.freeze({
   "licenses/GPL-3.0.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
   "licenses/AGPL-3.0.txt": "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6",
   "licenses/Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-  "licenses/yt-dlp-THIRD_PARTY_LICENSES.txt": "472aefe951c7db35e1657c1d13fd337140511ed6f2b329205105ad441c5a02b7",
+  "licenses/yt-dlp-THIRD_PARTY_LICENSES.txt": "510233b06ab5222b087d3384ac82ee3f369fde9991fb71e08175d88b72383584",
 });
 
 // Notices Goop writes itself, checked against this checkout. fetch-sidecars.sh

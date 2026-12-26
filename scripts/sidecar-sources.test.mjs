@@ -207,7 +207,7 @@ const payloads = {
 const wrapperModule = (release = IMPERSONATE, curl = "8.1.0") =>
   `\0\0libcurl/${curl}-IMPERSONATE BoringSSL zlib/1.0 curl-impersonate/${release}\0\0`;
 const SOLVER = "yt_dlp_ejs/yt/solver/lib.min.js";
-const ytDlpProgram = (members = { "curl_cffi/_wrapper.abi3.so": wrapperModule(), [SOLVER]: solverBundle() }) =>
+const ytDlpProgram = (members = { "curl_cffi/_wrapper.abi3t-darwin.so": wrapperModule(), [SOLVER]: solverBundle() }) =>
   Buffer.concat([
     Buffer.from('#!/bin/sh\ncat "$STUB_YT_DLP_REPORT" >&2\nexit 2\n'),
     members ? pyinstallerArchive({ "yt_dlp/__init__.pyc": "fixture", ...members }) : Buffer.alloc(0),
@@ -888,12 +888,12 @@ function pythonFailures() {
     },
     {
       name: "a curl_cffi module built against another curl",
-      tweak: ytDlp(ytDlpProgram({ "curl_cffi/_wrapper.abi3.so": wrapperModule(IMPERSONATE, "8.0.0") })),
+      tweak: ytDlp(ytDlpProgram({ "curl_cffi/_wrapper.abi3t-darwin.so": wrapperModule(IMPERSONATE, "8.0.0") })),
       pattern: /curl_cffi module does not identify itself as libcurl\/8\.1\.0-IMPERSONATE/,
     },
     {
       name: "a curl_cffi module from another curl-impersonate",
-      tweak: ytDlp(ytDlpProgram({ "curl_cffi/_wrapper.abi3.so": wrapperModule("9.9.8") })),
+      tweak: ytDlp(ytDlpProgram({ "curl_cffi/_wrapper.abi3t-darwin.so": wrapperModule("9.9.8") })),
       pattern: /curl_cffi module does not identify itself as curl-impersonate\/9\.9\.9/,
     },
     {
@@ -914,7 +914,7 @@ function pythonFailures() {
   ];
   const withoutLines = (...needles) => (text) =>
     text.split("\n").filter((line) => !needles.some((needle) => line.includes(needle))).join("\n");
-  const curlOnly = { "curl_cffi/_wrapper.abi3.so": wrapperModule() };
+  const curlOnly = { "curl_cffi/_wrapper.abi3t-darwin.so": wrapperModule() };
   const jsFailures = [
     {
       name: "a solver package the lock leaves out",

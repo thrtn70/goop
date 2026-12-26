@@ -458,7 +458,7 @@ collect_curl_impersonate() {
 
   libcurl="$(printf '%s\n' "$pins" | awk '$1 == "curl" { v = $2; sub(/^curl-/, "", v); gsub(/_/, ".", v); print v }')"
   [ -n "$libcurl" ] || die "curl-impersonate $release's CMakeLists.txt does not pin curl"
-  node "$SCRIPTS/pyinstaller-member.mjs" "$bin" curl_cffi/_wrapper.abi3.so "$WORK/curl_cffi-module" ||
+  node "$SCRIPTS/pyinstaller-member.mjs" "$bin" curl_cffi/_wrapper.abi3t-darwin.so "$WORK/curl_cffi-module" ||
     die "cannot read curl_cffi's native module from $(basename "$bin")"
   for want in "curl-impersonate/$release" "libcurl/$libcurl-IMPERSONATE"; do
     grep -aqF "$want" "$WORK/curl_cffi-module" ||

@@ -136,7 +136,7 @@ test("the yt-dlp solver's JavaScript packages come with their npm tarball and so
   const ejs = linesOf("yt-dlp", "package").filter(({ name }) => name === "yt-dlp-ejs");
   assert.equal(ejs.length, 1, "the lock lists the one yt-dlp-ejs the binary bundles");
   const pairs = (kind) => linesOf("yt-dlp", kind).map(({ name, version }) => `${name} ${version}`).sort();
-  assert.deepEqual(pairs("js"), ["astring 1.9.0", "meriyah 6.1.4"]);
+  assert.deepEqual(pairs("js"), ["astring 1.9.0", "meriyah 7.4.2"]);
   assert.deepEqual(pairs("js-source"), pairs("js"), "every npm tarball has its upstream source archive");
   for (const { name, version, url } of linesOf("yt-dlp", "js")) {
     assert.equal(url, `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`, `${name} is npm's tarball`);

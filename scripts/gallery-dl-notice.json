@@ -94,8 +94,8 @@
       "sha256": "e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7",
       "texts": [
         {
-          "archive": "certifi-2026.10.23.tar.gz",
-          "member": "certifi-2026.10.23/LICENSE"
+          "archive": "certifi-2026.11.20.tar.gz",
+          "member": "certifi-2026.11.20/LICENSE"
         }
       ]
     },
