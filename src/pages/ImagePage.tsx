@@ -128,7 +128,7 @@ function ImagePage() {
   return (
     <WorkspaceFrame
       title="Image Workshop"
-      description="Edit one image, recompress all, or make app icons."
+      description="Edit one image, recompress a batch, or make app icons."
       toolbar={
         <button
           ref={fallback}

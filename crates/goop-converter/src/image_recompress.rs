@@ -312,8 +312,13 @@ mod tests {
                 rgba.save(&inputs[1]).unwrap();
             }
             let paths: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
-            let outputs = recompress(&paths, &dir.join(format!("out-{ext}")), 75)
-                .unwrap_or_else(|e| panic!("{ext}: {e}"));
+            let out = dir.join(format!("out-{ext}"));
+            let outputs = recompress(&paths, &out, 75).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            let expected: Vec<PathBuf> = inputs
+                .iter()
+                .map(|input| out.join(input.file_name().unwrap()))
+                .collect();
+            assert_eq!(outputs, expected, "{ext}");
             for output in outputs {
                 let decoded = image::open(&output).unwrap_or_else(|e| panic!("{ext}: {e}"));
                 assert_eq!((decoded.width(), decoded.height()), (32, 32), "{ext}");

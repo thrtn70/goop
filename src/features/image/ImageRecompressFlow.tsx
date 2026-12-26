@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, imageRecompress } from "@/ipc/commands";
-import { useWorkspaceDraftState, withWorkspaceDrafts } from "@/store/workspaceDrafts";
+import { clearWorkspaceDrafts, useWorkspaceDraftState, useWorkspaceScope, withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import ImageAction from "./ImageAction";
 import { canRecompress, displayNames, extensionOf, imageCount } from "./imageNames";
 import ImageOutputSummary from "./ImageOutputSummary";
@@ -76,9 +76,13 @@ function RecompressSummary({ files }: ImagePartProps) {
   return <ImageOutputSummary total={files.length} included={files.filter(canRecompress).length} folder settings={settings} />;
 }
 
-function RecompressAction({ files, onDone }: ImageActionProps) {
-  const [quality] = useQuality();
-  const included = files.filter(canRecompress);
+interface RecompressStartProps {
+  included: string[];
+  quality: number;
+  onDone: () => void;
+}
+
+function RecompressStart({ included, quality, onDone }: RecompressStartProps) {
   return (
     <ImageAction
       errorSlot="ImageRecompressFlow.error"
@@ -96,9 +100,27 @@ function RecompressAction({ files, onDone }: ImageActionProps) {
   );
 }
 
+/** A start belongs to the images it sends, so removing one it leaves out can't hide how it went. */
+const Start = withWorkspaceDrafts(RecompressStart, "image", ({ included }) => ["ImageRecompressFlow.start", ...included.slice().sort()]);
+
+function RecompressAction({ files, onStarted }: ImagePartProps & { onStarted: () => void }) {
+  const [quality] = useQuality();
+  const { tool, path } = useWorkspaceScope();
+  const finish = () => {
+    clearWorkspaceDrafts(tool, path, ["ImageRecompressFlow."]);
+    onStarted();
+  };
+  return <Start included={files.filter(canRecompress)} quality={quality} onDone={finish} />;
+}
+
 /** One setting for the whole list, so it belongs to that set of images. */
 const allImagesScope = ({ savedFiles }: ImagePartProps) => ["ImageRecompressFlow", ...savedFiles.slice().sort()];
 
 export const Settings = withWorkspaceDrafts(RecompressSettings, undefined, allImagesScope);
 export const Summary = withWorkspaceDrafts(RecompressSummary, undefined, allImagesScope);
-export const Action = withWorkspaceDrafts(RecompressAction, undefined, allImagesScope, ["ImageRecompressFlow."]);
+
+const ScopedAction = withWorkspaceDrafts(RecompressAction, undefined, allImagesScope);
+
+export function Action({ onDone, ...parts }: ImageActionProps) {
+  return <ScopedAction {...parts} onStarted={onDone} />;
+}

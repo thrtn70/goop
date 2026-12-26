@@ -508,6 +508,98 @@ describe("a list with images Recompress can't save", () => {
     expect(button("Select b.heic")).toBeTruthy();
   });
 
+  describe("while the start is pending", () => {
+    const quality = () => inspector().getByRole("slider") as HTMLInputElement;
+    /** Starts Recompress on a.jpg beside b.heic and holds the reply. */
+    async function start() {
+      page();
+      await add("/a.jpg", "/b.heic");
+      choose("Recompress");
+      let accept!: (job: string) => void;
+      let reject!: (error: Error) => void;
+      mocks.image.mockReturnValueOnce(new Promise<string>((resolve, fail) => { accept = resolve; reject = fail; }));
+      mocks.open.mockResolvedValueOnce("/output");
+      fireEvent.click(button("Recompress 1 image"));
+      await waitFor(() => expect(mocks.image).toHaveBeenCalledTimes(1));
+      return {
+        accept: () => act(async () => accept("job")),
+        reject: () => act(async () => reject(new Error("no room"))),
+      };
+    }
+
+    it("finishes the JPEG when a left-out image is removed, so it can't be sent twice", async () => {
+      const { accept } = await start();
+      remove("b.heic");
+      expect((button("Saving…") as HTMLButtonElement).disabled).toBe(true);
+      await accept();
+      expect(screen.queryByRole("button", { name: "Select a.jpg" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Recompress \d/ })).toBeNull();
+      expect(mocks.image).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows the failure and keeps the JPEG when a left-out image is removed", async () => {
+      const { reject } = await start();
+      remove("b.heic");
+      await reject();
+      expect(inspector().getByRole("alert").textContent).toContain("no room");
+      expect(button("Select a.jpg")).toBeTruthy();
+      expect((button("Recompress 1 image") as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it("finishes the JPEG when another left-out image is added", async () => {
+      const { accept } = await start();
+      await add("/c.jxl");
+      await accept();
+      expect(screen.queryByRole("button", { name: "Select a.jpg" })).toBeNull();
+      expect(button("Select b.heic")).toBeTruthy();
+      expect(button("Select c.jxl")).toBeTruthy();
+    });
+
+    it("shows the failure when another left-out image is added", async () => {
+      const { reject } = await start();
+      await add("/c.jxl");
+      await reject();
+      expect(inspector().getByRole("alert").textContent).toContain("no room");
+    });
+
+    it.each([false, true])("keeps the JPEG when its quality changes, left-out image removed: %s", async (removed) => {
+      const { accept } = await start();
+      if (removed) remove("b.heic");
+      fireEvent.change(quality(), { target: { value: "40" } });
+      await accept();
+      expect(button("Select a.jpg")).toBeTruthy();
+      expect(quality().value).toBe("40");
+    });
+
+    it("keeps a JPEG that was removed and added again", async () => {
+      const { accept } = await start();
+      remove("a.jpg");
+      await add("/a.jpg");
+      await accept();
+      expect(button("Select a.jpg")).toBeTruthy();
+    });
+
+    it("stays quiet about a JPEG that was removed and added again", async () => {
+      const { reject } = await start();
+      remove("a.jpg");
+      await add("/a.jpg");
+      await reject();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
+
+  it("starts the same list at the default quality after it was saved", async () => {
+    page();
+    await add("/a.jpg", "/b.heic");
+    choose("Recompress");
+    fireEvent.change(inspector().getByRole("slider"), { target: { value: "40" } });
+    mocks.open.mockResolvedValueOnce("/output");
+    fireEvent.click(button("Recompress 1 image"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Select a.jpg" })).toBeNull());
+    await add("/a.jpg");
+    expect((inspector().getByRole("slider") as HTMLInputElement).value).toBe("75");
+  });
+
   it("leaves them alone in the other operations", async () => {
     page();
     await add("/a.jpg", "/b.heic");
