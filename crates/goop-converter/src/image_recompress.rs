@@ -294,4 +294,61 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    // The Image page offers and withholds formats by these two lists.
+    #[test]
+    fn recompress_saves_every_format_the_image_page_offers() {
+        let dir = tmp_dir("offered");
+        let rgb = image::DynamicImage::ImageRgba8(ImageBuffer::from_fn(32, 32, |x, y| {
+            Rgba([x as u8 * 8, y as u8 * 8, 128, 255])
+        }))
+        .to_rgb8();
+        let rgba = image::DynamicImage::ImageRgb8(rgb.clone()).to_rgba8();
+        for ext in ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tiff", "tif"] {
+            let mut inputs = vec![dir.join(format!("opaque.{ext}"))];
+            rgb.save(&inputs[0]).unwrap();
+            if !matches!(ext, "jpg" | "jpeg") {
+                inputs.push(dir.join(format!("alpha.{ext}")));
+                rgba.save(&inputs[1]).unwrap();
+            }
+            let paths: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
+            let out = dir.join(format!("out-{ext}"));
+            let outputs = recompress(&paths, &out, 75).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            let expected: Vec<PathBuf> = inputs
+                .iter()
+                .map(|input| out.join(input.file_name().unwrap()))
+                .collect();
+            assert_eq!(outputs, expected, "{ext}");
+            for output in outputs {
+                let decoded = image::open(&output).unwrap_or_else(|e| panic!("{ext}: {e}"));
+                assert_eq!((decoded.width(), decoded.height()), (32, 32), "{ext}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn recompress_fails_for_every_format_the_image_page_withholds() {
+        let dir = tmp_dir("withheld");
+        let png = dir.join("in.png");
+        write_test_png(&png, 32, 32);
+        let avif = dir.join("in.avif");
+        let jxl = dir.join("in.jxl");
+        for path in [&avif, &jxl] {
+            crate::imagemagick::save_image(&image::open(&png).unwrap(), path).unwrap();
+        }
+        let heic = dir.join("in.heic");
+        let heif = dir.join("in.heif");
+        let fixture = include_bytes!("../tests/fixtures/sample.heic");
+        std::fs::write(&heic, fixture).unwrap();
+        std::fs::write(&heif, fixture).unwrap();
+        for input in [avif, jxl, heic, heif] {
+            assert!(
+                recompress(&[input.as_path()], &dir.join("out"), 75).is_err(),
+                "{}",
+                input.display()
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

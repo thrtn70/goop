@@ -1,6 +1,7 @@
 import WorkspaceInspector from "@/components/workspace/WorkspaceInspector";
 import RecognizeChip from "@/features/recognize/RecognizeChip";
 import ImageOperationPicker, { type ImageOperationKind } from "./ImageOperationPicker";
+import { canRecompress, imageCount } from "./imageNames";
 import { IMAGE_OPERATIONS } from "./imageOperations";
 import type { ImageActionProps } from "./imageParts";
 
@@ -14,6 +15,12 @@ export function EmptyImageInspector() {
   );
 }
 
+function recompressScope(files: string[], name: string): string {
+  const included = files.filter(canRecompress).length;
+  if (included < files.length) return `${included} of ${imageCount(files.length)}`;
+  return files.length > 1 ? `all ${files.length} images` : name;
+}
+
 /** The chosen image, what to do with it, and the button that does it. */
 export default function ImageInspector({ name, operation, onOperation, file, files, savedFiles, onDone }: ImageActionProps & {
   /** The chosen image as the list shows it. */
@@ -23,7 +30,7 @@ export default function ImageInspector({ name, operation, onOperation, file, fil
 }) {
   const { Settings, Action } = IMAGE_OPERATIONS[operation];
   const everyImage = operation === "recompress";
-  const scope = everyImage && files.length > 1 ? `all ${files.length} images` : name;
+  const scope = everyImage ? recompressScope(files, name) : name;
   return (
     <WorkspaceInspector
       title={TITLE}

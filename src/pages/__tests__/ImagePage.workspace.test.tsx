@@ -437,3 +437,173 @@ describe("running the operation", () => {
     expect(button("Rotate image")).toBe(action);
   });
 });
+
+describe("a list with images Recompress can't save", () => {
+  const leftOut = () => within(screen.getByRole("list", { name: "Images Recompress leaves out" }))
+    .getAllByRole("listitem").map((item) => item.textContent);
+
+  it.each(["heic", "HEIF", "jxl", "avif"])("names a .%s beside a JPEG, saves the JPEG and keeps the other listed", async (extension) => {
+    page();
+    await add("/a.jpg", `/photo.${extension}`);
+    choose("Recompress");
+    expect(inspector().getByText("1 image can't be recompressed and stays in the list:")).toBeTruthy();
+    expect(leftOut()).toEqual([`photo.${extension}`]);
+    expect(inspector().getByText("Applies to 1 of 2 images")).toBeTruthy();
+    expect(screen.getByText("1 of 2 images · Recompress · JPEG quality 75")).toBeTruthy();
+
+    mocks.open.mockResolvedValueOnce("/output");
+    fireEvent.click(button("Recompress 1 image"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Select a.jpg" })).toBeNull());
+    expect(mocks.image.mock.calls.map(([request]) => request)).toEqual([
+      { kind: "recompress", inputs: ["/a.jpg"], output_dir: "/output", quality: 75 },
+    ]);
+    expect(button(`Select photo.${extension}`)).toBeTruthy();
+  });
+
+  it("can't start when no image can be saved", async () => {
+    page();
+    await add("/a.heic", "/b.jxl");
+    choose("Recompress");
+    expect(inspector().getByText("2 images can't be recompressed and stay in the list:")).toBeTruthy();
+    expect(leftOut()).toEqual(["a.heic", "b.jxl"]);
+    expect(inspector().getByText("Applies to 0 of 2 images")).toBeTruthy();
+    expect(inspector().queryByText(/Only JPEGs have a quality setting/)).toBeNull();
+    expect((button("Recompress 0 images") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(button("Recompress 0 images"));
+    expect(mocks.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't count them as other formats that will be saved", async () => {
+    page();
+    await add("/a.jpg", "/b.heic");
+    choose("Recompress");
+    expect(inspector().getByText("JPEGs are compressed again at this quality.")).toBeTruthy();
+  });
+
+  it("tells images with the same name apart", async () => {
+    page();
+    mocks.open.mockResolvedValueOnce(["/one/a.heic", "/two/a.heic", "/b.jpg"]);
+    fireEvent.click(button("Add images"));
+    await screen.findByRole("button", { name: "Select b.jpg" });
+    choose("Recompress");
+    expect(leftOut()).toEqual(["/one/a.heic", "/two/a.heic"]);
+  });
+
+  it("lets the keyboard scroll a long list of them", async () => {
+    page();
+    await add("/a.heic");
+    choose("Recompress");
+    expect(screen.getByRole("list", { name: "Images Recompress leaves out" }).tabIndex).toBe(0);
+  });
+
+  it("keeps every image when the start fails", async () => {
+    page();
+    await add("/a.jpg", "/b.heic");
+    choose("Recompress");
+    mocks.open.mockResolvedValueOnce("/output");
+    mocks.image.mockRejectedValueOnce(new Error("no room"));
+    fireEvent.click(button("Recompress 1 image"));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(button("Select a.jpg")).toBeTruthy();
+    expect(button("Select b.heic")).toBeTruthy();
+  });
+
+  describe("while the start is pending", () => {
+    const quality = () => inspector().getByRole("slider") as HTMLInputElement;
+    /** Starts Recompress on a.jpg beside b.heic and holds the reply. */
+    async function start() {
+      page();
+      await add("/a.jpg", "/b.heic");
+      choose("Recompress");
+      let accept!: (job: string) => void;
+      let reject!: (error: Error) => void;
+      mocks.image.mockReturnValueOnce(new Promise<string>((resolve, fail) => { accept = resolve; reject = fail; }));
+      mocks.open.mockResolvedValueOnce("/output");
+      fireEvent.click(button("Recompress 1 image"));
+      await waitFor(() => expect(mocks.image).toHaveBeenCalledTimes(1));
+      return {
+        accept: () => act(async () => accept("job")),
+        reject: () => act(async () => reject(new Error("no room"))),
+      };
+    }
+
+    it("finishes the JPEG when a left-out image is removed, so it can't be sent twice", async () => {
+      const { accept } = await start();
+      remove("b.heic");
+      expect((button("Saving…") as HTMLButtonElement).disabled).toBe(true);
+      await accept();
+      expect(screen.queryByRole("button", { name: "Select a.jpg" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Recompress \d/ })).toBeNull();
+      expect(mocks.image).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows the failure and keeps the JPEG when a left-out image is removed", async () => {
+      const { reject } = await start();
+      remove("b.heic");
+      await reject();
+      expect(inspector().getByRole("alert").textContent).toContain("no room");
+      expect(button("Select a.jpg")).toBeTruthy();
+      expect((button("Recompress 1 image") as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it("finishes the JPEG when another left-out image is added", async () => {
+      const { accept } = await start();
+      await add("/c.jxl");
+      await accept();
+      expect(screen.queryByRole("button", { name: "Select a.jpg" })).toBeNull();
+      expect(button("Select b.heic")).toBeTruthy();
+      expect(button("Select c.jxl")).toBeTruthy();
+    });
+
+    it("shows the failure when another left-out image is added", async () => {
+      const { reject } = await start();
+      await add("/c.jxl");
+      await reject();
+      expect(inspector().getByRole("alert").textContent).toContain("no room");
+    });
+
+    it.each([false, true])("keeps the JPEG when its quality changes, left-out image removed: %s", async (removed) => {
+      const { accept } = await start();
+      if (removed) remove("b.heic");
+      fireEvent.change(quality(), { target: { value: "40" } });
+      await accept();
+      expect(button("Select a.jpg")).toBeTruthy();
+      expect(quality().value).toBe("40");
+    });
+
+    it("keeps a JPEG that was removed and added again", async () => {
+      const { accept } = await start();
+      remove("a.jpg");
+      await add("/a.jpg");
+      await accept();
+      expect(button("Select a.jpg")).toBeTruthy();
+    });
+
+    it("stays quiet about a JPEG that was removed and added again", async () => {
+      const { reject } = await start();
+      remove("a.jpg");
+      await add("/a.jpg");
+      await reject();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
+
+  it("starts the same list at the default quality after it was saved", async () => {
+    page();
+    await add("/a.jpg", "/b.heic");
+    choose("Recompress");
+    fireEvent.change(inspector().getByRole("slider"), { target: { value: "40" } });
+    mocks.open.mockResolvedValueOnce("/output");
+    fireEvent.click(button("Recompress 1 image"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Select a.jpg" })).toBeNull());
+    await add("/a.jpg");
+    expect((inspector().getByRole("slider") as HTMLInputElement).value).toBe("75");
+  });
+
+  it("leaves them alone in the other operations", async () => {
+    page();
+    await add("/a.jpg", "/b.heic");
+    expect(screen.queryByRole("list", { name: "Images Recompress leaves out" })).toBeNull();
+    expect(screen.getByText("1 of 2 images · Rotate 90° CW · PNG")).toBeTruthy();
+  });
+});
