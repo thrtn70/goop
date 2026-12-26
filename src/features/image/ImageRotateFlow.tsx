@@ -4,7 +4,7 @@ import { useWorkspaceDraftState, withWorkspaceDrafts } from "@/store/workspaceDr
 import type { RotationDegrees } from "@/types";
 import ImageAction from "./ImageAction";
 import ImageOutputSummary from "./ImageOutputSummary";
-import { imageFormat, resultName } from "./imageNames";
+import { resultFormat, resultName } from "./imageNames";
 import { chosenImageScope, type ImageActionProps, type ImagePartProps } from "./imageParts";
 
 const ROTATIONS: { value: RotationDegrees; label: string }[] = [
@@ -46,7 +46,7 @@ function RotateSettings() {
 function RotateSummary({ file, files }: ImagePartProps) {
   const [degrees] = useDegrees();
   const label = ROTATIONS.find((option) => option.value === degrees)?.label;
-  return <ImageOutputSummary total={files.length} settings={[label ? `Rotate ${label}` : "Rotate", imageFormat(file)]} />;
+  return <ImageOutputSummary total={files.length} settings={[label ? `Rotate ${label}` : "Rotate", resultFormat(file)]} />;
 }
 
 /** The result keeps the source's extension, so a rotated JPEG stays a JPEG. */

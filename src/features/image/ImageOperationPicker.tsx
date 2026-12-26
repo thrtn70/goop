@@ -11,7 +11,7 @@ const OPTIONS: readonly { kind: ImageOperationKind; label: string; hint: string 
   { kind: "resize", label: "Resize", hint: "Change pixel dimensions or scale by %" },
   { kind: "crop", label: "Crop", hint: "Trim to a rectangle with aspect-ratio presets" },
   { kind: "watermark", label: "Watermark", hint: "Overlay text in a corner of the image" },
-  { kind: "recompress", label: "Recompress", hint: "Re-encode every loaded image at the same quality" },
+  { kind: "recompress", label: "Recompress", hint: "Save every loaded image again in its own format" },
   { kind: "app_icon", label: "App icon", hint: ".icns / .ico / favicon PNG set from one source image" },
 ];
 

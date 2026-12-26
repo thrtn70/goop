@@ -102,7 +102,7 @@ it("recompress completion cannot remove a same-path replacement after remove/re-
 it("recompress stays busy after route remount and releases after failed enqueue", async () => {
  let fail!: (error: Error) => void;
  mocks.image.mockReturnValue(new Promise((_, reject) => {fail = reject;}));
- mocks.open.mockResolvedValue(["/a.png", "/b.png"]);
+ mocks.open.mockResolvedValue(["/a.jpg", "/b.png"]);
  const first = render(page("image")); fireEvent.click(screen.getByRole("button", {name: "Add images"}));
  fireEvent.click(await screen.findByRole("button", {name: /^Recompress/}));
  await screen.findByRole("button", {name: "Recompress 2 images"});

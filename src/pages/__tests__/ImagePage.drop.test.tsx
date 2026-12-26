@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import ImagePage from "@/pages/ImagePage";
@@ -19,6 +19,8 @@ afterEach(() => { cleanup(); resetWorkspaceDrafts(); receiver.drop = null; });
 const drop = (...paths: string[]) => act(() => receiver.drop?.({ payload: { type: "drop", paths } }));
 const pressed = (name: string) => screen.getByRole("button", { name }).getAttribute("aria-pressed");
 const note = () => screen.getByRole("status", { name: "Dropped files" });
+const names = () => screen.queryByText(/^File names?$/)?.closest("details") ?? null;
+const skipped = () => Array.from(names()?.querySelectorAll("li") ?? [], item => item.textContent);
 async function page() {
   render(<MemoryRouter><ImagePage /></MemoryRouter>);
   await waitFor(() => expect(receiver.drop).not.toBeNull());
@@ -49,9 +51,8 @@ it("adds the images from a mixed drop and names the files it skipped", async () 
   drop("/a.png", "/b.txt", "/Users/me/clip.mov");
   expect(screen.getAllByRole("button", { name: /^Remove / })).toHaveLength(1);
   expect(pressed("Select a.png")).toBe("true");
-  expect(note().textContent).toContain("Skipped 2 files Image Workshop can't read");
-  expect(within(note()).getByText("b.txt")).toBeTruthy();
-  expect(within(note()).getByText("clip.mov")).toBeTruthy();
+  expect(note().textContent).toBe("Skipped 2 files Image Workshop can't read");
+  expect(skipped()).toEqual(["b.txt", "clip.mov"]);
 });
 
 it("names an unsupported drop and keeps the images, choice and operation", async () => {
@@ -60,8 +61,8 @@ it("names an unsupported drop and keeps the images, choice and operation", async
   fireEvent.click(screen.getByRole("button", { name: "Select a.png" }));
   fireEvent.click(screen.getByRole("button", { name: /^Resize/ }));
   drop("/notes.txt");
-  expect(note().textContent).toContain("Skipped 1 file Image Workshop can't read");
-  expect(within(note()).getByText("notes.txt")).toBeTruthy();
+  expect(note().textContent).toBe("Skipped 1 file Image Workshop can't read");
+  expect(skipped()).toEqual(["notes.txt"]);
   expect(screen.getAllByRole("button", { name: /^Remove / })).toHaveLength(2);
   expect(pressed("Select a.png")).toBe("true");
   expect(screen.getByRole("button", { name: /^Resize/, pressed: true })).toBeTruthy();
@@ -70,16 +71,17 @@ it("names an unsupported drop and keeps the images, choice and operation", async
 it("clears the note after a drop with nothing to skip", async () => {
   await page();
   drop("/b.txt");
-  expect(note().textContent).toContain("b.txt");
+  expect(skipped()).toEqual(["b.txt"]);
   drop("/a.png");
   expect(note().textContent).toBe("");
+  expect(names()).toBeNull();
 });
 
 it("names picked files it can't read", async () => {
   await page();
   dialog.open.mockResolvedValueOnce(["/a.png", "/b.txt"]);
   fireEvent.click(screen.getByRole("button", { name: "Add images" }));
-  await waitFor(() => expect(note().textContent).toContain("b.txt"));
+  await waitFor(() => expect(skipped()).toEqual(["b.txt"]));
   expect(pressed("Select a.png")).toBe("true");
 });
 
@@ -90,40 +92,44 @@ it("announces the same skipped drop again", async () => {
   expect(first).not.toBeNull();
   drop("/b.txt");
   expect(note().firstElementChild).not.toBe(first);
-  expect(note().textContent).toContain("b.txt");
+  expect(note().textContent).toBe("Skipped 1 file Image Workshop can't read");
 });
 
-it("lists ten skipped names and opens the rest on request", async () => {
+it("keeps the note and its names above a long list, outside the part that scrolls", async () => {
   await page();
-  const names = Array.from({ length: 12 }, (_, i) => `note${i}.txt`);
-  drop(...names.map(name => `/${name}`));
-  expect(note().textContent).toContain("Skipped 12 files");
-  expect(within(note()).getAllByRole("listitem").map(item => item.textContent)).toEqual(names.slice(0, 10));
-  const more = screen.getByText("2 more skipped files");
-  const rest = more.closest("details");
-  expect(more.tagName).toBe("SUMMARY");
-  expect(rest?.open).toBe(false);
-  fireEvent.click(more);
-  expect(rest?.open).toBe(true);
-  expect(Array.from(rest?.querySelectorAll("li") ?? [], item => item.textContent)).toEqual(["note10.txt", "note11.txt"]);
+  drop(...Array.from({ length: 20 }, (_, i) => `/photo${i}.png`));
+  drop("/photo0.png", "/b.txt");
+  const scroll = document.querySelector(".workspace-source-scroll");
+  expect(scroll?.contains(screen.getByRole("button", { name: "Select photo19.png" }))).toBe(true);
+  for (const part of [note(), names()]) {
+    expect(scroll!.contains(part)).toBe(false);
+    expect(part!.compareDocumentPosition(scroll!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+});
+
+it("opens every skipped name on request, in a list the keyboard can scroll", async () => {
+  await page();
+  const all = Array.from({ length: 12 }, (_, i) => `note${i}.txt`);
+  drop(...all.map(name => `/${name}`));
+  expect(note().textContent).toBe("Skipped 12 files Image Workshop can't read");
+  const toggle = screen.getByText("File names");
+  expect(toggle.tagName).toBe("SUMMARY");
+  expect(names()?.open).toBe(false);
+  fireEvent.click(toggle);
+  expect(names()?.open).toBe(true);
+  expect(skipped()).toEqual(all);
+  expect(screen.getByRole("list", { name: "Skipped files" }).tabIndex).toBe(0);
 });
 
 it("closes the opened names on the next drop and drops them with the note", async () => {
   await page();
-  const many = Array.from({ length: 11 }, (_, i) => `/note${i}.txt`);
-  drop(...many);
-  fireEvent.click(screen.getByText("1 more skipped file"));
-  drop(...many);
-  expect(screen.getByText("1 more skipped file").closest("details")?.open).toBe(false);
+  drop("/b.txt");
+  fireEvent.click(screen.getByText("File name"));
+  expect(names()?.open).toBe(true);
+  drop("/b.txt");
+  expect(names()?.open).toBe(false);
   drop("/a.png");
-  expect(screen.queryByText("1 more skipped file")).toBeNull();
-});
-
-it("offers nothing to open for ten skipped names", async () => {
-  await page();
-  drop(...Array.from({ length: 10 }, (_, i) => `/note${i}.txt`));
-  expect(within(note()).getAllByRole("listitem")).toHaveLength(10);
-  expect(screen.queryByText(/more skipped/)).toBeNull();
+  expect(names()).toBeNull();
 });
 
 it("says an image was already added and changes nothing else", async () => {
@@ -132,7 +138,7 @@ it("says an image was already added and changes nothing else", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Select a.png" }));
   drop("/b.png");
   expect(note().textContent).toBe("1 image was already added.");
-  expect(within(note()).queryByRole("listitem")).toBeNull();
+  expect(names()).toBeNull();
   drop("/a.png", "/b.png");
   expect(note().textContent).toBe("2 images were already added.");
   expect(screen.getAllByRole("button", { name: /^Select / })).toHaveLength(2);
@@ -153,5 +159,5 @@ it("mentions repeats next to the files it skipped", async () => {
   drop("/a.png", "/b.txt");
   expect(note().textContent).toContain("Skipped 1 file Image Workshop can't read");
   expect(note().textContent).toContain("1 image was already added.");
-  expect(within(note()).getAllByRole("listitem").map(item => item.textContent)).toEqual(["b.txt"]);
+  expect(skipped()).toEqual(["b.txt"]);
 });

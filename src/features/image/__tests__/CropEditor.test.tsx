@@ -42,22 +42,40 @@ function showPicture(container: HTMLElement) {
   fireEvent.load(picture);
 }
 
+async function zoomAndDrag(container: HTMLElement) {
+  fireEvent.change(screen.getByRole("slider", { name: /Zoom/ }), { target: { value: "2" } });
+  fireEvent.mouseDown(screen.getByTestId("cropper"), { clientX: 400, clientY: 192 });
+  fireEvent.mouseMove(document, { clientX: 500, clientY: 192 });
+  await waitFor(() => expect(container.querySelector("img")!.style.transform).toContain("translate(100px"));
+  fireEvent.mouseUp(document);
+}
+
 it("reports the part of the picture that is shown after the window changes size", async () => {
   const onChange = vi.fn<(rect: EditorRect | null) => void>();
   const { container } = render(<Editor onChange={onChange} />);
   showPicture(container);
-  fireEvent.change(screen.getByRole("slider", { name: /Zoom/ }), { target: { value: "2" } });
-  const area = screen.getByTestId("cropper");
-  const picture = container.querySelector("img")!;
-  fireEvent.mouseDown(area, { clientX: 400, clientY: 192 });
-  fireEvent.mouseMove(document, { clientX: 500, clientY: 192 });
-  await waitFor(() => expect(picture.style.transform).toContain("translate(100px"));
-  fireEvent.mouseUp(document);
+  await zoomAndDrag(container);
   const chosen = onChange.mock.lastCall![0]!;
   expect(chosen).toEqual({ x: 609, y: 750, width: 2000, height: 1500 });
 
   boxHeight = 256;
   act(() => resized());
+
+  expect(onChange.mock.lastCall![0]).toEqual(chosen);
+});
+
+it("keeps the chosen part when the window changes size before the picture is shown again", async () => {
+  const onChange = vi.fn<(rect: EditorRect | null) => void>();
+  const first = render(<Editor onChange={onChange} />);
+  showPicture(first.container);
+  await zoomAndDrag(first.container);
+  const chosen = onChange.mock.lastCall![0]!;
+  first.unmount();
+
+  const second = render(<Editor onChange={onChange} />);
+  act(() => resized());
+  expect(onChange.mock.lastCall![0]).toBeNull();
+  showPicture(second.container);
 
   expect(onChange.mock.lastCall![0]).toEqual(chosen);
 });

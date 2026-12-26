@@ -4,7 +4,7 @@ import { useWorkspaceDraftState, withWorkspaceDrafts } from "@/store/workspaceDr
 import type { ResizeMode } from "@/types";
 import ImageAction from "./ImageAction";
 import ImageOutputSummary from "./ImageOutputSummary";
-import { imageFormat, resultName } from "./imageNames";
+import { resultFormat, resultName } from "./imageNames";
 import { chosenImageScope, type ImageActionProps, type ImagePartProps } from "./imageParts";
 
 const MODES: { value: ResizeMode; label: string; hint: string }[] = [
@@ -123,7 +123,7 @@ function ResizeSummary({ file, files }: ImagePartProps) {
   const size = mode === "scale" ? `Scale to ${scale}%`
     : mode === "fit_exact" ? `Stretch to exactly ${box}`
     : `Fit within ${box}`;
-  return <ImageOutputSummary total={files.length} settings={[size, imageFormat(file)]} />;
+  return <ImageOutputSummary total={files.length} settings={[size, resultFormat(file)]} />;
 }
 
 /** The engine checks the numbers again and explains zero or oversized values. */

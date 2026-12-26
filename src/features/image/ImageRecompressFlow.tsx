@@ -2,6 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, imageRecompress } from "@/ipc/commands";
 import { useWorkspaceDraftState, withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import ImageAction from "./ImageAction";
+import { extensionOf } from "./imageNames";
 import ImageOutputSummary from "./ImageOutputSummary";
 import type { ImageActionProps, ImagePartProps } from "./imageParts";
 
@@ -9,19 +10,22 @@ const DEFAULT_QUALITY = 75;
 
 const useQuality = () => useWorkspaceDraftState<number>("ImageRecompressFlow.quality", DEFAULT_QUALITY);
 
+const isJpeg = (path: string) => ["jpg", "jpeg"].includes(extensionOf(path));
+
 const countLabel = (files: string[]) => `${files.length} image${files.length === 1 ? "" : "s"}`;
 
 function RecompressSettings({ files }: ImagePartProps) {
   const [quality, setQuality] = useQuality();
+  if (!files.some(isJpeg)) {
+    return <p className="text-xs text-fg-muted">Only JPEGs have a quality setting, and none are loaded.</p>;
+  }
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-fg-muted">
-        Re-encode {countLabel(files)} at quality {quality}. JPEGs are
-        re-compressed; WebPs and lossless formats are re-saved through the
-        same codec.
+        JPEGs are compressed again at this quality.{!files.every(isJpeg) && " Other formats have no quality setting."}
       </p>
       <label className="flex items-center gap-2 text-sm">
-        <span className="shrink-0 text-fg-secondary">Quality</span>
+        <span className="shrink-0 text-fg-secondary">JPEG quality</span>
         <input
           type="range"
           min={1}
@@ -39,7 +43,8 @@ function RecompressSettings({ files }: ImagePartProps) {
 
 function RecompressSummary({ files }: ImagePartProps) {
   const [quality] = useQuality();
-  return <ImageOutputSummary total={files.length} all folder settings={["Recompress", `Quality ${quality}`]} />;
+  const settings = files.some(isJpeg) ? ["Recompress", `JPEG quality ${quality}`] : ["Recompress"];
+  return <ImageOutputSummary total={files.length} all folder settings={settings} />;
 }
 
 function RecompressAction({ files, onDone }: ImageActionProps) {
@@ -61,7 +66,7 @@ function RecompressAction({ files, onDone }: ImageActionProps) {
   );
 }
 
-/** One quality for the whole list, so its settings belong to that set of images. */
+/** One setting for the whole list, so it belongs to that set of images. */
 const allImagesScope = ({ files }: ImagePartProps) => ["ImageRecompressFlow", ...files.slice().sort()];
 
 export const Settings = withWorkspaceDrafts(RecompressSettings, undefined, allImagesScope);

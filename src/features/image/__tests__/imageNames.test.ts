@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extensionOf, imageFormat, resultName } from "../imageNames";
+import { extensionOf, resultFormat, resultName } from "../imageNames";
 
 describe("extensionOf", () => {
   it.each([
@@ -19,12 +19,17 @@ describe("resultName", () => {
     ["/photos/a\\b.png", "a\\b-rotated.png"],
     ["/photos/scan", "scan-rotated.png"],
     ["/photos/.hidden", ".hidden-rotated.png"],
+    ["/photos/phone.HEIC", "phone-rotated.png"],
+    ["/photos/phone.heif", "phone-rotated.png"],
+    ["/photos/art.jxl", "art-rotated.jxl"],
   ])("names the result of %s %j", (path, expected) => {
     expect(resultName(path, "rotated")).toBe(expected);
   });
 });
 
-it("labels the format a result keeps, falling back like its default name", () => {
-  expect(imageFormat("/photos/Holiday.jpg")).toBe("JPG");
-  expect(imageFormat("/photos/scan")).toBe("PNG");
+it("labels the format of a result like its default name", () => {
+  expect(resultFormat("/photos/Holiday.jpg")).toBe("JPG");
+  expect(resultFormat("/photos/scan")).toBe("PNG");
+  expect(resultFormat("/photos/phone.HEIC")).toBe("PNG");
+  expect(resultFormat("/photos/art.jxl")).toBe("JXL");
 });

@@ -4,7 +4,7 @@ import { useWorkspaceDraftState, withWorkspaceDrafts } from "@/store/workspaceDr
 import type { WatermarkPosition } from "@/types";
 import ImageAction from "./ImageAction";
 import ImageOutputSummary from "./ImageOutputSummary";
-import { imageFormat, resultName } from "./imageNames";
+import { resultFormat, resultName } from "./imageNames";
 import { chosenImageScope, type ImageActionProps, type ImagePartProps } from "./imageParts";
 
 const POSITIONS: { value: WatermarkPosition; label: string }[] = [
@@ -87,7 +87,7 @@ function WatermarkSummary({ file, files }: ImagePartProps) {
   const mark = text.trim();
   const anchor = POSITIONS.find((option) => option.value === position)?.label;
   const settings = mark
-    ? [`Watermark “${mark}”`, ...(anchor ? [anchor] : []), imageFormat(file)]
+    ? [`Watermark “${mark}”`, ...(anchor ? [anchor] : []), resultFormat(file)]
     : ["Watermark"];
   return <ImageOutputSummary total={files.length} settings={settings} />;
 }

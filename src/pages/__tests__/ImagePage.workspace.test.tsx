@@ -191,6 +191,22 @@ describe("the operation", () => {
     expect(button("Rotate image")).toBeTruthy();
   });
 
+  it("lists an image once when an older draft holds it twice", () => {
+    const saved = renderHook(() => useWorkspaceDraftState<string[]>("ImagePage.files", []), {
+      wrapper: ({ children }) => <WorkspaceDraftProvider tool="image">{children}</WorkspaceDraftProvider>,
+    });
+    act(() => saved.result.current[1](["/a.jpg", "/b.jpg", "/a.jpg"]));
+    page();
+    const rows = () => screen.getAllByRole("button", { name: /^Select / });
+    expect(rows()).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /^Select /, pressed: true })).toHaveLength(1);
+    expect(screen.getByText("1 of 2 images · Rotate 90° CW · JPG")).toBeTruthy();
+
+    remove("a.jpg");
+    expect(rows()).toHaveLength(1);
+    expect(pressed("Select b.jpg")).toBe("true");
+  });
+
   it("shows the crop above the list and its controls in the inspector", async () => {
     const { container } = page();
     await add("/a.jpg");
@@ -228,7 +244,7 @@ describe("the output line", () => {
     ["Resize", "1 image · Fit within 1024 × 1024 px · JPG", originals],
     ["Crop", "1 image · Crop", originals],
     ["Watermark", "1 image · Watermark “© goop” · Bottom right · JPG", originals],
-    ["Recompress", "1 image · Recompress · Quality 75", folder],
+    ["Recompress", "1 image · Recompress · JPEG quality 75", folder],
     ["App icon", "1 image · App icon · macOS, Windows, Web", folder],
   ])("says what %s will do before it runs", async (name, scope, destination) => {
     page();
@@ -238,6 +254,39 @@ describe("the output line", () => {
     expect(screen.getByText(destination)).toBeTruthy();
   });
 
+  it.each([
+    ["JPEGs", ["/a.jpg", "/b.JPEG"], "JPEGs are compressed again at this quality."],
+    ["a mix", ["/a.jpg", "/b.png"], "JPEGs are compressed again at this quality. Other formats have no quality setting."],
+  ])("ties the Recompress quality to JPEGs for %s", async (_kind, paths, explanation) => {
+    page();
+    await add(...paths);
+    choose("Recompress");
+    expect(inspector().getByRole("slider", { name: /^JPEG quality/ })).toBeTruthy();
+    expect(inspector().getByText(explanation)).toBeTruthy();
+    expect(screen.getByText("2 images · Recompress · JPEG quality 75")).toBeTruthy();
+  });
+
+  it("names no quality when none of the images to recompress uses one", async () => {
+    page();
+    await add("/b.png", "/c.webp");
+    choose("Recompress");
+    expect(inspector().queryByRole("slider")).toBeNull();
+    expect(inspector().getByText("Only JPEGs have a quality setting, and none are loaded.")).toBeTruthy();
+    expect(screen.getByText("2 images · Recompress")).toBeTruthy();
+
+    mocks.open.mockResolvedValueOnce("/output");
+    fireEvent.click(button("Recompress 2 images"));
+    await waitFor(() => expect(mocks.image).toHaveBeenCalledTimes(1));
+    expect(mocks.image.mock.calls[0]?.[0]).toMatchObject({ inputs: ["/b.png", "/c.webp"] });
+  });
+
+  it("promises no shared quality in the hint for Recompress", async () => {
+    page();
+    await add("/a.jpg", "/b.png");
+    choose("Recompress");
+    expect(inspector().getByText("Save every loaded image again in its own format")).toBeTruthy();
+  });
+
   it("counts the images each operation works on", async () => {
     page();
     await add("/a.jpg", "/b.webp", "/c.png");
@@ -245,7 +294,7 @@ describe("the output line", () => {
     fireEvent.click(button("Select b.webp"));
     expect(screen.getByText("1 of 3 images · Rotate 90° CW · WEBP")).toBeTruthy();
     choose("Recompress");
-    expect(screen.getByText("3 images · Recompress · Quality 75")).toBeTruthy();
+    expect(screen.getByText("3 images · Recompress · JPEG quality 75")).toBeTruthy();
   });
 
   it("follows the rotation and resize settings", async () => {
@@ -275,7 +324,7 @@ describe("the output line", () => {
 
     choose("Recompress");
     fireEvent.change(screen.getByRole("slider"), { target: { value: "40" } });
-    expect(screen.getByText("1 image · Recompress · Quality 40")).toBeTruthy();
+    expect(screen.getByText("1 image · Recompress · JPEG quality 40")).toBeTruthy();
 
     choose("App icon");
     fireEvent.click(screen.getByRole("button", { name: /^Windows/ }));
@@ -331,6 +380,20 @@ describe("running the operation", () => {
     choose(name);
     fireEvent.click(button(label));
     await waitFor(() => expect(mocks.save).toHaveBeenCalledWith({ defaultPath, title }));
+  });
+
+  it.each([
+    ["Rotate", "Rotate image", "Rotate 90° CW", "phone-rotated.png"],
+    ["Resize", "Resize image", "Fit within 1024 × 1024 px", "phone-resized.png"],
+    ["Watermark", "Apply watermark", "Watermark “© goop” · Bottom right", "phone-watermarked.png"],
+  ])("offers PNG when %s gets a photo format Goop can only open", async (name, label, setting, defaultPath) => {
+    page();
+    await add("/phone.heif", "/phone.HEIC");
+    choose(name);
+    expect(button("Select phone.HEIC").textContent).toContain("HEIC image");
+    expect(screen.getByText(`1 of 2 images · ${setting} · PNG`)).toBeTruthy();
+    fireEvent.click(button(label));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath })));
   });
 
   it("keeps the same action button for the next image", async () => {

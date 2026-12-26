@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { api, imageCrop } from "@/ipc/commands";
 import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
@@ -5,21 +6,23 @@ import { useWorkspaceOutcomeState } from "@/store/workspaceOutcomes";
 import { CropCanvas, CropControls, type EditorRect } from "./CropEditor";
 import ImageAction from "./ImageAction";
 import ImageOutputSummary from "./ImageOutputSummary";
-import { imageFormat, resultName } from "./imageNames";
+import { resultFormat, resultName } from "./imageNames";
 import { chosenImageScope, type ImageActionProps, type ImagePartProps } from "./imageParts";
 
 /** What the canvas last reported; there is nothing to crop until it has. */
 const useRect = () => useWorkspaceOutcomeState<EditorRect | null>("ImageCropFlow.rect", null);
 
+/** Measured again on every visit: in a box of another size the same position shows another part. */
 function ImageCropCanvas({ file }: ImagePartProps) {
   const [, setRect] = useRect();
+  useLayoutEffect(() => () => setRect(null), [setRect]);
   return <CropCanvas file={file} onChange={setRect} />;
 }
 
 function CropSummary({ file, files }: ImagePartProps) {
   const [rect] = useRect();
   const settings = rect
-    ? [`Crop to ${rect.width} × ${rect.height} px`, imageFormat(file)]
+    ? [`Crop to ${rect.width} × ${rect.height} px`, resultFormat(file)]
     : ["Crop"];
   return <ImageOutputSummary total={files.length} settings={settings} />;
 }

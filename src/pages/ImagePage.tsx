@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useLocation } from "react-router-dom";
 import WorkspaceFrame from "@/components/workspace/WorkspaceFrame";
 import WorkspaceList from "@/components/workspace/WorkspaceList";
-import DropNote, { skippedNote, useDropNote, type DropNoteContent } from "@/features/convert/DropNote";
+import { CompactDropNote, skippedNote, useDropNote, type DropNoteContent } from "@/features/convert/DropNote";
 import DropZone from "@/features/convert/DropZone";
 import ImageInspector, { EmptyImageInspector } from "@/features/image/ImageInspector";
 import { offeredOperation, type ImageOperationKind } from "@/features/image/ImageOperationPicker";
-import { extensionOf, imageFormat } from "@/features/image/imageNames";
+import { extensionOf } from "@/features/image/imageNames";
 import { IMAGE_OPERATIONS } from "@/features/image/imageOperations";
 import { fileName } from "@/features/metadata/pathNames";
 import WorkspaceOutputSummary from "@/features/workspace/WorkspaceOutputSummary";
@@ -49,7 +49,9 @@ function ImagePage() {
   const location = useLocation();
   const enqueueToast = useAppStore((s) => s.enqueueToast);
   const pickerToken = useAppStore((s) => s.pendingFilePicker);
-  const [files, setFiles] = useWorkspaceDraftState<string[]>("ImagePage.files", []);
+  const [savedFiles, setFiles] = useWorkspaceDraftState<string[]>("ImagePage.files", []);
+  // Older versions could save the same image twice.
+  const files = useMemo(() => [...new Set(savedFiles)], [savedFiles]);
   const [savedOperation, setOperation] = useWorkspaceDraftState<ImageOperationKind>("ImagePage.op", "rotate");
   const operation = offeredOperation(savedOperation);
   const chosen = useImageSelection((state) => state.path);
@@ -58,6 +60,14 @@ function ImagePage() {
   const names = useMemo(() => displayNames(files), [files]);
   const { list, fallback, beforeRemove } = useRowFocus(files);
   const [dropNote, setDropNote] = useDropNote();
+  const { Canvas, Summary } = IMAGE_OPERATIONS[operation];
+  const canvasBox = useRef<HTMLDivElement>(null);
+  const [canvasRequests, showCanvas] = useReducer((count: number) => count + 1, 0);
+
+  // The canvas sits above the list, so a list scrolled down would hide it.
+  useEffect(() => {
+    canvasBox.current?.scrollIntoView({ block: "nearest" });
+  }, [Canvas, canvasRequests]);
 
   const addPaths = useCallback((paths: string[]) => {
     const images = paths.filter(isImage);
@@ -69,7 +79,9 @@ function ImagePage() {
       return added > 0 ? [...current, ...fresh] : current;
     });
     setDropNote(addedNote(paths.filter((path) => !isImage(path)).map(fileName), images.length - added));
-    if (added > 0) chooseImage(null);
+    if (added === 0) return;
+    chooseImage(null);
+    showCanvas();
   }, [setFiles, setDropNote]);
 
   const handleBrowse = useCallback(async () => {
@@ -119,7 +131,6 @@ function ImagePage() {
       Pick from your computer
     </button>
   );
-  const { Canvas, Summary } = IMAGE_OPERATIONS[operation];
 
   return (
     <WorkspaceFrame
@@ -135,6 +146,7 @@ function ImagePage() {
           Add images
         </button>
       }
+      notice={<CompactDropNote note={dropNote} />}
       inspector={selected ? (
         <ImageInspector
           name={names.get(selected) ?? selected}
@@ -157,7 +169,7 @@ function ImagePage() {
         </DropZone>
       ) : (
         <>
-          {Canvas && <Canvas key={selected} file={selected} files={files} />}
+          {Canvas && <div ref={canvasBox}><Canvas key={selected} file={selected} files={files} /></div>}
           <WorkspaceList label="Sources">
             <ul ref={list}>
               {files.map((path) => (
@@ -166,8 +178,11 @@ function ImagePage() {
                   name={names.get(path) ?? path}
                   path={path}
                   selected={path === selected}
-                  facts={`${imageFormat(path)} image`}
-                  onSelect={() => chooseImage(path)}
+                  facts={`${extensionOf(path).toUpperCase()} image`}
+                  onSelect={() => {
+                    chooseImage(path);
+                    showCanvas();
+                  }}
                   onRemove={() => handleRemove(path)}
                 />
               ))}
@@ -178,7 +193,6 @@ function ImagePage() {
           </DropZone>
         </>
       )}
-      <DropNote note={dropNote} expandable />
     </WorkspaceFrame>
   );
 }

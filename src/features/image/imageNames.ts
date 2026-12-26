@@ -8,7 +8,13 @@ function splitName(path: string): { stem: string; extension: string } {
     : { stem: name, extension: "" };
 }
 
-const resultExtension = (path: string) => splitName(path).extension || "png";
+// The image engine opens these but can't save them.
+const READ_ONLY = new Set(["heic", "heif"]);
+
+function resultExtension(path: string): string {
+  const { extension } = splitName(path);
+  return extension === "" || READ_ONLY.has(extension) ? "png" : extension;
+}
 
 /** Lower-case and without its dot; "" when the name has none. */
 export function extensionOf(path: string): string {
@@ -20,7 +26,7 @@ export function resultName(path: string, suffix: string): string {
   return `${splitName(path).stem}-${suffix}.${resultExtension(path)}`;
 }
 
-/** The format that name keeps, for labels: "JPG". */
-export function imageFormat(path: string): string {
+/** The format of that name, for labels: "JPG". */
+export function resultFormat(path: string): string {
   return resultExtension(path).toUpperCase();
 }

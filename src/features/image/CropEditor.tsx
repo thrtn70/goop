@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import Cropper from "react-easy-crop";
 import type { Area, Point } from "react-easy-crop";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -38,10 +38,12 @@ export function CropCanvas({ file, onChange }: {
   // A stable address, so the picture isn't loaded again on every render.
   const image = useMemo(() => convertFileSrc(file), [file]);
 
-  const onCropChange = useCallback(
-    (next: Point) => setCrop((current) => (current.x === next.x && current.y === next.y ? current : next)),
-    [setCrop],
-  );
+  // Until the picture is measured, the library moves every position to the middle.
+  const measured = useRef(false);
+  const onCropChange = useCallback((next: Point) => {
+    if (!measured.current) return;
+    setCrop((current) => (current.x === next.x && current.y === next.y ? current : next));
+  }, [setCrop]);
 
   // The library reports fractions of a pixel, and no usable size until the picture is measured.
   const onCropAreaChange = useCallback(
@@ -76,6 +78,7 @@ export function CropCanvas({ file, onChange }: {
           onZoomChange={setZoom}
           // Not onCropComplete: after a resize that one reports the old position on the new size.
           onCropAreaChange={onCropAreaChange}
+          onMediaLoaded={() => { measured.current = true; }}
           mediaProps={{ onError }}
           showGrid
           objectFit="contain"
