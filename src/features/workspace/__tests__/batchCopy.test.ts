@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyButtonLabel, applyOutcome, applyTooltip, compressSettingsLine, convertSettingsLine, inspectorBatchStatus, noPresetTarget, outputBreakdown, presetOutcome } from "../batchCopy";
+import { applyButtonLabel, applyOutcome, applyTooltip, boundedPath, compressSettingsLine, convertSettingsLine, inspectorBatchStatus, mediaDestination, noPresetTarget, outputBreakdown, presetOutcome, sourceCounts } from "../batchCopy";
 
 const none = { image: 0, video: 0, audio: 0, subtitle: 0, unknown: 0 };
 const base = { imageOptions: null, videoOptions: null, audioOptions: undefined, gifOptions: null, metadataPolicy: "preserve", imageColorPolicy: "preserve", qualityPreset: null } as const;
@@ -70,4 +70,43 @@ it("reports outcomes in singular and plural", () => {
   expect(inspectorBatchStatus("batch", "Web Image")).toBe("Batch settings from Web Image.");
   expect(inspectorBatchStatus("edited", "Web Image")).toBe("Changed for this file.");
   expect(inspectorBatchStatus(null, "")).toBeNull();
+});
+
+it("counts media and PDFs separately and leaves out a kind that is not there", () => {
+  expect(sourceCounts(3, 1)).toEqual(["3 media files", "1 PDF"]);
+  expect(sourceCounts(1, 2)).toEqual(["1 media file", "2 PDFs"]);
+  expect(sourceCounts(2, 0)).toEqual(["2 media files"]);
+  expect(sourceCounts(0, 1)).toEqual(["1 PDF"]);
+  expect(sourceCounts(0, 0)).toEqual(["No files yet"]);
+});
+
+it("names the folder only when a batch will use it", () => {
+  expect(mediaDestination(2, "/Users/me/Out")).toEqual({ kind: "folder", path: "/Users/me/Out" });
+  expect(mediaDestination(2, null)).toEqual({ kind: "beside" });
+  expect(mediaDestination(1, "/Users/me/Out")).toEqual({ kind: "ask" });
+  expect(mediaDestination(1, null)).toEqual({ kind: "ask" });
+  expect(mediaDestination(0, "/Users/me/Out")).toBeNull();
+});
+
+describe("boundedPath", () => {
+  const deep = "/Users/me/" + "nested-folder/".repeat(10) + "Final Exports";
+  it("leaves a path that fits alone", () => {
+    expect(boundedPath("/Users/me/Out")).toBe("/Users/me/Out");
+  });
+  it("drops leading folders and keeps the end whole", () => {
+    const short = boundedPath(deep);
+    expect(short.length).toBeLessThanOrEqual(81);
+    expect(short).toMatch(/^…\/nested-folder\//);
+    expect(short.endsWith("/Final Exports")).toBe(true);
+  });
+  it("never cuts inside the last folder name", () => {
+    const name = "x".repeat(120);
+    expect(boundedPath(`/Users/me/${name}`)).toBe(`…/${name}`);
+    expect(boundedPath(`/Users/me/${name}/`)).toBe(`…/${name}/`);
+  });
+  it("splits Windows paths at backslashes, and never a macOS name that holds one", () => {
+    const name = "x".repeat(75);
+    expect(boundedPath(`C:\\Users\\me\\${name}`)).toBe(`…\\me\\${name}`);
+    expect(boundedPath(`/Users/me/a\\${name}`)).toBe(`…/a\\${name}`);
+  });
 });

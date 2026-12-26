@@ -16,6 +16,8 @@ export const USE_BATCH_SETTINGS = "Use batch settings";
 
 /** A row line names the format and at most this many facts; metadata goes last, so it drops first. */
 const MAX_FACTS = 3;
+/** Longest folder path the output summary prints before it drops leading folders. */
+const MAX_PATH_LENGTH = 80;
 const VIDEO_TARGETS: ReadonlySet<TargetFormat> = new Set(["mp4", "mkv", "webm", "mov", "avi"]);
 const QUALITY_PRESET_NAMES: Record<QualityPreset, string> = { original: "Original quality", fast: "Fast", balanced: "Balanced", small: "Small" };
 const GIF_SIZE_NAMES = { small: "Small", medium: "Medium", large: "Large" } as const;
@@ -101,6 +103,35 @@ export function outputBreakdown(entries: readonly { target: TargetFormat }[]): s
   for (const { target } of entries) counts.set(target, (counts.get(target) ?? 0) + 1);
   // Array.prototype.sort is stable, so ties keep first-appearance order.
   return [...counts].sort((a, b) => b[1] - a[1]).map(([target, n]) => `${n} → ${targetLabel(target)}`).join(" · ");
+}
+
+/** What the list holds, in words. The media breakdown sits beside the media count, never the PDFs. */
+export function sourceCounts(media: number, pdfs: number, breakdown = ""): string[] {
+  if (media === 0 && pdfs === 0) return ["No files yet"];
+  return [
+    ...(media > 0 ? [`${media} media file${media === 1 ? "" : "s"}`] : []),
+    ...(media > 0 && breakdown ? [breakdown] : []),
+    ...(pdfs > 0 ? [`${pdfs} PDF${pdfs === 1 ? "" : "s"}`] : []),
+  ];
+}
+
+export type OutputDestination = { kind: "folder"; path: string } | { kind: "beside" } | { kind: "ask" };
+
+/** Mirrors the action bars: one file always opens a Save dialog, so a remembered folder only counts for a batch. */
+export function mediaDestination(media: number, folder: string | null): OutputDestination | null {
+  if (media === 0) return null;
+  if (media === 1) return { kind: "ask" };
+  return folder ? { kind: "folder", path: folder } : { kind: "beside" };
+}
+
+/** Drops leading folders from a long path. The last folder always stays whole. */
+export function boundedPath(path: string): string {
+  if (path.length <= MAX_PATH_LENGTH) return path;
+  // A backslash is an ordinary character in a macOS folder name.
+  const separator = /^[/~]/.test(path) ? /\/(?=[^/])/g : /[/\\](?=[^/\\])/g;
+  const cuts = [...path.matchAll(separator)].map(match => match.index);
+  const cut = cuts.find(index => index >= path.length - MAX_PATH_LENGTH) ?? cuts[cuts.length - 1];
+  return cut ? `…${path.slice(cut)}` : path;
 }
 
 export function applyButtonLabel(kind: BatchKind, scopeSize: number, listSize: number, pending: boolean): string | null {

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import WorkspaceFrame from "@/components/workspace/WorkspaceFrame";
 import WorkspaceInspector from "@/components/workspace/WorkspaceInspector";
+import WorkspaceOutputSummary from "@/features/workspace/WorkspaceOutputSummary";
 import { withWorkspaceDrafts } from "@/store/workspaceDrafts";
 import { useWorkspaceDraftState } from "@/store/workspaceDrafts";
 import type {
@@ -31,6 +32,7 @@ function compose(
   source: ReactNode,
   fields: ReactNode,
   actions: ReactNode,
+  format?: string | null,
 ) {
   if (!presentation.workspace)
     return (
@@ -54,9 +56,14 @@ function compose(
         </WorkspaceInspector>
       }
       outputSummary={
-        <p className="break-all text-sm text-fg-secondary">
-          Save to {presentation.outputDir}
-        </p>
+        <WorkspaceOutputSummary
+          scope={["1 link", ...(format ? [format] : [])]}
+          destination={
+            presentation.outputDir
+              ? { kind: "folder", path: presentation.outputDir }
+              : null
+          }
+        />
       }
     >
       <div className="space-y-4">
@@ -233,6 +240,7 @@ function MediaCard({ probe, start, onStart, ...presentation }: Props) {
       phase={startPhaseFor(start, probe.url, opts)}
       onStart={() => onStart(opts)}
     />,
+    outputFormat(probe.extractor, selected, fmt, audioOnly),
   );
 }
 
@@ -378,9 +386,31 @@ function humanMB(b: number): string {
  * computed, shipped, and never used.
  */
 function formatLabel(f: FormatOption): string {
-  const quality = f.is_audio_only ? "— audio only" : (f.resolution ?? "");
   const size = f.filesize != null ? `(${humanMB(Number(f.filesize))})` : "";
-  return [f.ext, quality, size].filter(Boolean).join(" ");
+  return [formatName(f), size].filter(Boolean).join(" ");
+}
+
+function formatName(f: FormatOption): string {
+  const quality = f.is_audio_only ? "— audio only" : (f.resolution ?? "");
+  return [f.ext, quality].filter(Boolean).join(" ");
+}
+
+/** What the summary says will be saved, or null when it can promise no format.
+ *  Never the picker's size: that is an estimate. */
+function outputFormat(
+  extractor: UrlProbe["extractor"],
+  selected: string | null,
+  fmt: FormatOption | null,
+  audioOnly: boolean,
+): string | null {
+  if (selected !== null && fmt === null) return "Choose a format";
+  // gallery-dl saves the originals and ignores both controls.
+  if (extractor === "gallery_dl") return null;
+  if (audioOnly) return "Audio only";
+  if (!fmt) return "Best available format";
+  // Only a bare id is saved as it is. Any other selector merges in audio,
+  // and yt-dlp then picks the file type itself, often mkv.
+  return fmt.selector === fmt.format_id ? formatName(fmt) : fmt.resolution;
 }
 
 // `size_bytes` is `u64` in Rust → typed `bigint` by ts-rs, but Tauri serializes

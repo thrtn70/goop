@@ -292,3 +292,71 @@ describe("ProbeCard start guard", () => {
     expect(screen.getByRole("status").textContent).toBe("");
   });
 });
+
+describe("ProbeCard output summary", () => {
+  const footer = () => [...document.querySelectorAll(".workspace-output p")].map((p) => p.textContent);
+  const card = (overrides: Partial<UrlProbe>, outputDir = "/Users/me/Downloads") =>
+    render(<ProbeCard workspace outputDir={outputDir} probe={baseProbe(overrides)} start={IDLE_START} onStart={vi.fn()} />);
+  const video: FormatOption = {
+    format_id: "137", selector: "137+bestaudio/137", ext: "mp4", resolution: "1920x1080",
+    filesize: 54_840_524n, is_audio_only: false,
+  };
+  const pick = (id: string) =>
+    fireEvent.change(screen.getByRole("combobox", { name: "Download format" }), { target: { value: id } });
+
+  it("names only the resolution when audio is merged in, because the file type is not known yet", () => {
+    card({ url: "https://example.com/summary-merged", formats: [video] });
+    expect(footer()).toEqual(["1 link · Best available format", "Save to /Users/me/Downloads"]);
+    pick("137");
+    expect(footer()[0]).toBe("1 link · 1920x1080");
+  });
+
+  it("names the file type of a format that is saved as it is, without its estimated size", () => {
+    const whole: FormatOption = { ...video, format_id: "18", selector: "18", resolution: "640x360" };
+    const audio: FormatOption = { ...video, format_id: "140", selector: "140", ext: "m4a", resolution: null, is_audio_only: true };
+    card({ url: "https://example.com/summary-whole", formats: [whole, audio] });
+    pick("18");
+    expect(footer()[0]).toBe("1 link · mp4 640x360");
+    pick("140");
+    expect(footer()[0]).toBe("1 link · m4a — audio only");
+  });
+
+  it("says audio only over any picked video format", () => {
+    card({ url: "https://example.com/summary-audio", formats: [video] });
+    pick("137");
+    fireEvent.click(screen.getByRole("checkbox", { name: "audio only" }));
+    expect(footer()[0]).toBe("1 link · Audio only");
+  });
+
+  it("claims no format for an image gallery, which saves the originals whatever is chosen", () => {
+    card({ url: "https://example.com/summary-gallery", extractor: "gallery_dl" });
+    expect(footer()).toEqual(["1 link", "Save to /Users/me/Downloads"]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "audio only" }));
+    expect(footer()[0]).toBe("1 link");
+  });
+
+  it.each([null, "gallery_dl"] as const)("asks for a format when the picked one is gone (extractor %s)", (extractor) => {
+    const url = `https://example.com/summary-gone-${extractor}`;
+    card({ url, formats: [video] });
+    pick("137");
+    cleanup();
+    card({ url, formats: [], extractor });
+    expect(footer()[0]).toBe("1 link · Choose a format");
+    expect(screen.getByRole("button", { name: "Start" })).toHaveProperty("disabled", true);
+  });
+
+  it("claims no format for a direct file or a TorBox link", () => {
+    card({ url: "https://example.com/summary.zip", direct: { filename: "summary.zip", content_type: null, size_bytes: null, resumable: true } });
+    expect(footer()).toEqual(["1 link", "Save to /Users/me/Downloads"]);
+    cleanup();
+    card({ url: "magnet:?xt=urn:btih:summary", debrid: { magnet: true } });
+    expect(footer()).toEqual(["1 link", "Save to /Users/me/Downloads"]);
+  });
+
+  it("keeps the full path of a long download folder", () => {
+    const path = "/Users/me/" + "nested-folder/".repeat(10) + "Downloads";
+    card({ url: "https://example.com/summary-long" }, path);
+    expect(screen.getByTitle(path)).toBeTruthy();
+    expect(screen.getByText(path).className).toContain("sr-only");
+  });
+});

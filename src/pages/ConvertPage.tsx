@@ -34,7 +34,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { handoffOutcome, intakeHandoff, readHandoff } from "@/features/workspace/handoff";
 import { batchKind, kindCounts, kindScope, targetScope, type ApplyScopeAction } from "@/features/workspace/batchScope";
 import { batchResetSource, batchState, newBatchStampId, stampEntries } from "@/features/workspace/batchStamp";
-import { applyButtonLabel, applyOutcome, applyTooltip, convertSettingsLine, FIX_SELECTED_FIRST, noPresetTarget, outputBreakdown, presetOutcome, WAIT_FOR_INSPECTION } from "@/features/workspace/batchCopy";
+import { applyButtonLabel, applyOutcome, applyTooltip, convertSettingsLine, FIX_SELECTED_FIRST, mediaDestination, noPresetTarget, outputBreakdown, presetOutcome, sourceCounts, WAIT_FOR_INSPECTION } from "@/features/workspace/batchCopy";
+import WorkspaceOutputSummary from "@/features/workspace/WorkspaceOutputSummary";
 import BatchInspectorStatus from "@/features/workspace/BatchInspectorStatus";
 import { OutcomeStatus, useOutcomeStatus } from "@/features/workspace/OutcomeStatus";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -773,7 +774,8 @@ function ConvertPage() {
     return restored;
   };
   const settled = (file: FileEntry) => file.optionsReady === true && byId[file.id ?? ""]?.phase === "ready";
-  const breakdown = files.length > 1 ? outputBreakdown(files.filter(settled)) : "";
+  // The action bar owns this choice; both read the same draft.
+  const [outputFolder] = useWorkspaceDraftState<string | null>("ConvertActionBar.overrideDir", null);
   return (
     <WorkspaceFrame
       title="Convert"
@@ -790,15 +792,11 @@ function ConvertPage() {
         </button>
       }
       outputSummary={
-        <p className="text-sm text-fg-secondary">
-          {[
-            `${files.length} media file${files.length === 1 ? "" : "s"}`,
-            ...(breakdown ? [breakdown] : []),
-            files.length === 1
-              ? "Choose a destination when you start."
-              : "Outputs go beside each source unless you choose a folder.",
-          ].join(" · ")}
-        </p>
+        <WorkspaceOutputSummary
+          scope={sourceCounts(files.length, pdfs.length, outputBreakdown(files.filter(settled)))}
+          destination={mediaDestination(files.length, outputFolder)}
+          hasPdfs={pdfs.length > 0}
+        />
       }
       inspector={
         <WorkspaceInspector
